@@ -1,7 +1,7 @@
 export const albums = [
   { name: "A Verdadeira Historia do Natal", tracks: 22 },
   { name: "Aprendi com meu Pai", tracks: 15 },
-  { name: "Brilha a estrela", tracks: 0 },
+  { name: "Brilha a estrela", tracks: 20 },
   { name: "Coletânea de dia das mães", tracks: 16 },
   { name: "Coletânea de Dia dos Pais", tracks: 10 },
   { name: "Coletânea de Natal", tracks: 18 },
