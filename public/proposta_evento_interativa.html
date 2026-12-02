@@ -302,6 +302,10 @@
   .event-admin-slides{display:grid;gap:10px;margin:12px 0}
   .event-admin-slide{display:grid;grid-template-columns:64px minmax(0,1fr) 110px 40px;align-items:center;gap:10px;padding:9px;border:1px solid #e0e8f2;border-radius:13px;background:#f8fbff}
   .event-admin-slide img{width:64px;height:64px;border-radius:9px;object-fit:cover}
+  .event-admin-slide.is-drop-target{border-color:#168cf2;background:#edf6ff}
+  .event-admin-slide.is-drop-target img,.event-admin-slide.is-recognized img{filter:grayscale(1)}
+  .event-admin-slide.is-recognized img{animation:eventAdminRecognized .55s ease-out}
+  @keyframes eventAdminRecognized{0%,55%{filter:grayscale(1)}100%{filter:grayscale(0)}}
   .event-admin-slide span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:800}
   .event-admin-slide input{width:100%;padding:9px;border:1px solid #d5e0ed;border-radius:9px;font:inherit;font-size:12px}
   .event-admin-slide button{width:36px;height:36px;border:0;border-radius:50%;background:#ffebeb;color:#ad1d2e;font-size:19px;cursor:pointer}
@@ -923,17 +927,36 @@
   }
   function setEventPreviewFrame(index){
     const state=eventPreviewState;
-    if(!state||state.frame===index)return;
+    if(!state)return;
+    if(state.frame===index){
+      if(state.pendingFrame!=null){state.frameChangeToken=(state.frameChangeToken||0)+1;state.pendingFrame=null}
+      return;
+    }
+    if(state.pendingFrame===index)return;
     const art=document.querySelector('#eventTypeGrid .event-art');
     if(!art)return;
     const nextSlot=state.slot===0?1:0;
     const next=art.querySelector(`[data-slot="${nextSlot}"]`);
     const current=art.querySelector(`[data-slot="${state.slot}"]`);
-    next.src=state.slides[index]?.url||state.slides[0].url;
-    next.classList.add('visible');
-    current.classList.remove('visible');
-    state.slot=nextSlot;
-    state.frame=index;
+    const targetUrl=state.slides[index]?.url||state.slides[0].url;
+    const changeToken=state.frameChangeToken=(state.frameChangeToken||0)+1;
+    state.pendingFrame=index;
+    const preloaded=new Image();
+    preloaded.onload=async()=>{
+      if(eventPreviewState!==state||state.frameChangeToken!==changeToken)return;
+      next.src=targetUrl;
+      try{if(typeof next.decode==='function')await next.decode()}catch{}
+      if(eventPreviewState!==state||state.frameChangeToken!==changeToken)return;
+      state.pendingFrame=null;
+      next.classList.add('visible');
+      current.classList.remove('visible');
+      state.slot=nextSlot;
+      state.frame=index;
+    };
+    preloaded.onerror=()=>{
+      if(eventPreviewState===state&&state.frameChangeToken===changeToken){state.pendingFrame=null;state.frame=index}
+    };
+    preloaded.src=targetUrl;
   }
   function syncEventPreview(){
     const state=eventPreviewState;
@@ -1117,6 +1140,44 @@
     renderEventAdminAudioDuration();
     document.getElementById('eventAdminSlides').innerHTML=draft.map((slide,index)=>`<div class="event-admin-slide" data-index="${index}"><img src="${slide.previewUrl||slide.url}" alt="Quadro ${index+1}"><span>${index===0?'Capa · ':''}${slide.file?.name||`Imagem ${index+1}`}</span><input type="text" inputmode="numeric" aria-label="Segundo de entrada do quadro ${index+1} no áudio" title="Digite o ponto de entrada no áudio: 0:17 faz a imagem entrar no segundo 17." placeholder="0:00" value="${eventSecondsText(displaySeconds[index])}" onfocus="this.select()" oninput="updateEventAdminSlideTime(${index},this)"><button type="button" aria-label="Remover imagem ${index+1}" onclick="removeEventAdminSlide(${index})">×</button></div>`).join('');
   }
+  function eventAdminIsAcceptedImage(file){return /^image\/(png|jpeg|webp)$/i.test(file?.type||'')}
+  function eventAdminHasAcceptedImage(dataTransfer){return [...(dataTransfer?.items||[])].some((item)=>item.kind==='file'&&/^image\/(png|jpeg|webp)$/i.test(item.type||''))||[...(dataTransfer?.files||[])].some(eventAdminIsAcceptedImage)}
+  function replaceEventAdminSlide(index,file){
+    if(!eventAdminIsAcceptedImage(file)){document.getElementById('eventAdminStatus').textContent='Solte uma imagem PNG, JPG ou WebP sobre um quadro.';return false}
+    eventAdminCurrentDraft();
+    const draft=eventAdminDrafts.get(eventAdminModelId)||[];
+    const current=draft[index];
+    if(!current)return false;
+    if(current.previewUrl){URL.revokeObjectURL(current.previewUrl);eventAdminObjectUrls.delete(current.previewUrl)}
+    const previewUrl=URL.createObjectURL(file);
+    eventAdminObjectUrls.add(previewUrl);
+    draft[index]={...current,url:'',file,previewUrl,seconds:current.seconds};
+    renderEventAdminSlides();
+    const row=document.querySelector(`#eventAdminSlides .event-admin-slide[data-index="${index}"]`);
+    row?.classList.add('is-recognized');
+    window.setTimeout(()=>row?.classList.remove('is-recognized'),600);
+    document.getElementById('eventAdminStatus').textContent=`Imagem do quadro ${index+1} reconhecida. O tempo de entrada foi mantido.`;
+    return true;
+  }
+  document.getElementById('eventAdminSlides').addEventListener('dragover',(event)=>{
+    const row=event.target.closest('.event-admin-slide');
+    if(!row||!eventAdminHasAcceptedImage(event.dataTransfer))return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect='copy';
+    row.classList.add('is-drop-target');
+  });
+  document.getElementById('eventAdminSlides').addEventListener('dragleave',(event)=>{
+    const row=event.target.closest('.event-admin-slide');
+    if(row&&!row.contains(event.relatedTarget))row.classList.remove('is-drop-target');
+  });
+  document.getElementById('eventAdminSlides').addEventListener('drop',(event)=>{
+    const row=event.target.closest('.event-admin-slide');
+    if(!row||!eventAdminHasAcceptedImage(event.dataTransfer))return;
+    event.preventDefault();
+    row.classList.remove('is-drop-target');
+    const file=[...(event.dataTransfer.files||[])].find(eventAdminIsAcceptedImage);
+    if(file)replaceEventAdminSlide(Number(row.dataset.index),file);
+  });
   function updateEventAdminSlideTime(index,input){
     const draft=eventAdminDrafts.get(eventAdminModelId)||[];
     if(!draft[index])return;
@@ -1379,23 +1440,32 @@
     const event=eventTypes.find((item)=>item.id===selectedEventTypeId)||eventTypes[0];
     const oneWayMinutes=Math.max(0,Math.ceil(oneWayKm/75*60));
     const start=eventStartDate();
-    const arrivalLeadMinutes=oneWayMinutes>360?240:120;
-    const venueArrival=addMinutes(start,-arrivalLeadMinutes);
+    const defaultArrivalLeadMinutes=oneWayMinutes>360?240:120;
+    const initialVenueArrival=addMinutes(start,-defaultArrivalLeadMinutes);
     const eventEnd=addMinutes(start,eventDurationMinutes(event.duration));
     const venueDeparture=addMinutes(eventEnd,120);
-    const sameDayDeparture=addMinutes(venueArrival,-oneWayMinutes);
+    const initialDeparture=addMinutes(initialVenueArrival,-oneWayMinutes);
+    const initialHomeArrival=addMinutes(venueDeparture,oneWayMinutes);
     const sameDayHome=addMinutes(venueDeparture,oneWayMinutes);
     const minDeparture=new Date(start.getFullYear(),start.getMonth(),start.getDate(),oneWayMinutes>360?5:4,0);
     const nextDay=new Date(start.getFullYear(),start.getMonth(),start.getDate()+1);
-    const sameDay=!Number.isNaN(start.getTime())&&oneWayMinutes<=720&&sameDayDeparture>=minDeparture&&sameDayHome<nextDay;
+    const eventDateIsValid=!Number.isNaN(start.getTime());
+    const previousDayLodging=eventDateIsValid&&(oneWayMinutes>720||initialDeparture<minDeparture||initialHomeArrival>=nextDay);
+    const arrivalLeadMinutes=previousDayLodging?120:defaultArrivalLeadMinutes;
+    const venueArrival=addMinutes(start,-arrivalLeadMinutes);
+    const sameDayDeparture=addMinutes(venueArrival,-oneWayMinutes);
+    const returnBy22=eventDateIsValid&&sameDayHome<new Date(start.getFullYear(),start.getMonth(),start.getDate(),22,0);
+    const sameDay=eventDateIsValid&&oneWayMinutes<=720&&(
+      (!previousDayLodging&&sameDayDeparture>=minDeparture&&sameDayHome<nextDay)||
+      (previousDayLodging&&returnBy22)
+    );
+    const preEventLodging=previousDayLodging||!sameDay;
+    const postEventLodging=!sameDay;
+    const dailyLodgingRequired=previousDayLodging&&start>new Date(start.getFullYear(),start.getMonth(),start.getDate(),14,0)&&!returnBy22;
+    const lodging=preEventLodging||postEventLodging;
     const items=[],segments=[];
-    let lodging=!sameDay, outboundArrival, outboundDeparture, returnDeparture, homeArrival;
-    if(sameDay){
-      outboundDeparture=sameDayDeparture;outboundArrival=venueArrival;returnDeparture=venueDeparture;homeArrival=sameDayHome;
-      segments.push({start:outboundDeparture,end:outboundArrival,kind:'road',fromHome:true,label:'Estrada — ida'});
-      segments.push({start:venueArrival,end:venueDeparture,kind:'church',label:'Permanência na igreja / evento'});
-      segments.push({start:returnDeparture,end:homeArrival,kind:'road',label:'Estrada — volta'});
-    }else{
+    let outboundArrival, outboundDeparture, returnDeparture, homeArrival;
+    if(preEventLodging){
       const previousDay=new Date(start.getFullYear(),start.getMonth(),start.getDate()-1);
       if(oneWayMinutes>720){
         let remaining=oneWayMinutes;
@@ -1427,7 +1497,16 @@
         outboundArrival=addMinutes(outboundDeparture,oneWayMinutes);
         segments.push({start:outboundDeparture,end:outboundArrival,kind:'road',fromHome:true,label:'Estrada — ida'});
       }
-      returnDeparture=new Date(start.getFullYear(),start.getMonth(),start.getDate()+1,6,0);
+    }else{
+      outboundDeparture=sameDayDeparture;outboundArrival=venueArrival;
+      segments.push({start:outboundDeparture,end:outboundArrival,kind:'road',fromHome:true,label:'Estrada — ida'});
+    }
+    returnDeparture=sameDay?venueDeparture:new Date(start.getFullYear(),start.getMonth(),start.getDate()+1,6,0);
+    if(sameDay){
+      homeArrival=sameDayHome;
+      segments.push({start:venueArrival,end:venueDeparture,kind:'church',label:'Permanência na igreja / evento'});
+      segments.push({start:returnDeparture,end:homeArrival,kind:'road',label:'Estrada — volta'});
+    }else{
       if(oneWayMinutes>720){
         let remaining=oneWayMinutes,cursor=returnDeparture;
         while(remaining>0){
@@ -1438,17 +1517,20 @@
           remaining-=drive;
         }
       }else{homeArrival=addMinutes(returnDeparture,oneWayMinutes);segments.push({start:returnDeparture,end:homeArrival,kind:'road',label:'Estrada — volta'})}
-      segments.push({start:outboundArrival,end:venueArrival,kind:'city',mealCategory:'Cidade',lodging:true,label:'Hospedagem na cidade'});
       segments.push({start:venueArrival,end:venueDeparture,kind:'church',label:'Permanência na igreja / evento'});
       segments.push({start:venueDeparture,end:returnDeparture,kind:'city',mealCategory:'Cidade',lodging:true,label:'Hospedagem na cidade'});
     }
     items.push({at:outboundDeparture,kind:'depart',icon:'carro',direction:'outbound',text:'Saída de Jacareí'});
-    items.push({at:outboundArrival,kind:'arrive',icon:'carro',direction:'outbound',text:lodging?'Chegada à cidade do evento':'Chegada ao local do evento'});
-    if(lodging)items.push({at:outboundArrival,kind:'hotel',icon:'hospedagem',text:'Hospedagem na cidade'});
+    items.push({at:outboundArrival,kind:'arrive',icon:'carro',direction:'outbound',text:preEventLodging?'Chegada à cidade do evento':'Chegada ao local do evento'});
+    if(preEventLodging){
+      items.push({at:outboundArrival,kind:'hotel',icon:'hospedagem',text:'Hospedagem na cidade'});
+      segments.push({start:outboundArrival,end:venueArrival,kind:'city',mealCategory:'Cidade',lodging:true,label:'Hospedagem na cidade'});
+    }
     items.push({at:venueArrival,kind:'church',icon:'igreja',text:'Chegada à igreja'});
     items.push({at:start,kind:'event',icon:'evento',text:`Início do evento · ${event.name}`});
     items.push({at:venueDeparture,kind:'depart',icon:'carro',direction:'return',text:'Saída após desmontagem (2h)'});
-    if(lodging)items.push({at:returnDeparture,kind:'depart',icon:'carro',direction:'return',text:'Saída da cidade'});
+    if(postEventLodging)items.push({at:venueDeparture,kind:'hotel',icon:'hospedagem',text:dailyLodgingRequired?'Diária de hospedagem na cidade':'Hospedagem na cidade'});
+    if(postEventLodging)items.push({at:returnDeparture,kind:'depart',icon:'carro',direction:'return',text:'Saída da cidade'});
     items.push({at:homeArrival,kind:'arrive',icon:'carro',direction:'return',text:'Chegada a Jacareí'});
     const meals=[];
     const homeMealDelayApplies=outboundDeparture<=new Date(outboundDeparture.getFullYear(),outboundDeparture.getMonth(),outboundDeparture.getDate(),13,0);
