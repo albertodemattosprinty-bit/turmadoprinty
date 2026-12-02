@@ -10,6 +10,7 @@ let activeFilter = "all";
 let editingPage = null;
 let adminChurchArtworkObjectUrl = "";
 const adminVenuePhotoObjectUrls = new Map();
+const adminTeamPhotoObjectUrls = new Map();
 let expenseStep = 1;
 let expenseDraft = { userId: "", file: null, amountCents: 0, category: "" };
 
@@ -296,12 +297,62 @@ async function renderAdminVenuePhotos(photos = {}) {
   }));
 }
 
+async function renderAdminTeamMembers(workflow = {}, presentationKey = "") {
+  const overview = $("roomOverview");
+  if (!overview) return;
+  const eligible = ["teatro-fantoches", "teatro-palco"].includes(String(presentationKey));
+  let section = $("adminTeamMembers");
+  if (!section) {
+    section = document.createElement("section");
+    section.id = "adminTeamMembers";
+    section.className = "contractor-venue-photos";
+    section.innerHTML = `<header class="contractor-venue-photos__header"><img src="/midia/icons/contratante/event-team.svg" alt=""><div><h2>Integrantes da equipe</h2><p>Cadastro e fotos enviados pelo contratante.</p></div></header><div class="contractor-photo-grid" id="adminTeamPhotoGrid"></div>`;
+    overview.appendChild(section);
+    if (!document.getElementById("contractorOverviewStyles")) {
+      const link = document.createElement("link");
+      link.id = "contractorOverviewStyles";
+      link.rel = "stylesheet";
+      link.href = "/painel-do-contratante-overview.css";
+      document.head.appendChild(link);
+    }
+  }
+  section.hidden = !eligible;
+  if (!eligible) return;
+  for (const objectUrl of adminTeamPhotoObjectUrls.values()) URL.revokeObjectURL(objectUrl);
+  adminTeamPhotoObjectUrls.clear();
+  const members = workflow.teamMembers || [];
+  const photos = workflow.teamPhotos || {};
+  const cards = ["1", "2"].map((slot) => {
+    const member = members[Number(slot) - 1] || {};
+    const photo = photos[slot] || member.photo;
+    return `<article class="contractor-photo-card"><div class="contractor-photo-card__preview"><span id="adminTeamPhoto-${slot}">${photo?.adminUrl ? "Carregando foto…" : "Foto aguardando envio"}</span></div><strong>${esc(member.name || `Integrante ${slot}`)}</strong><small>${member.heightCm ? `${(Number(member.heightCm) / 100).toFixed(2)} m` : "Cadastro pendente"} · ${esc(member.gender || "")}</small></article>`;
+  });
+  $("adminTeamPhotoGrid").innerHTML = cards.join("");
+  await Promise.all(["1", "2"].map(async (slot) => {
+    const photo = photos[slot] || members[Number(slot) - 1]?.photo;
+    const target = $(`adminTeamPhoto-${slot}`);
+    if (!photo?.adminUrl || !target) return;
+    try {
+      const response = await fetch(getApiUrl(photo.adminUrl), { headers: auth(), cache: "no-store" });
+      if (!response.ok) throw new Error();
+      const objectUrl = URL.createObjectURL(await response.blob());
+      adminTeamPhotoObjectUrls.set(slot, objectUrl);
+      const image = document.createElement("img");
+      image.id = `adminTeamPhoto-${slot}`;
+      image.alt = `Foto do integrante ${slot}`;
+      image.src = objectUrl;
+      $(`adminTeamPhoto-${slot}`)?.replaceWith(image);
+    } catch { target.textContent = "Não foi possível abrir a foto agora."; }
+  }));
+}
+
 function renderEventRoom(data) {
   const summary = getUser(activeUserId) || {};
   const answers = data.term.answers || {};
   const workflow = data.workflow || {};
   renderAdminChurchArtwork(workflow);
   void renderAdminVenuePhotos(workflow.venuePhotos || {});
+  void renderAdminTeamMembers(workflow, answers.presentationKey);
 
   $("roomAccount").textContent = `${data.user.name || "Contratante"} · @${data.user.username || "usuário"}`;
   $("roomTitle").textContent = answers.igreja || summary.name || "Evento";
@@ -366,6 +417,7 @@ function renderEventRoom(data) {
   const lodging = workflow.lodging || {};
   const lodgingItems = [
     ["Hotel", lodging.hotelName],
+    ["Apartamentos", (lodging.rooms || []).map((room, index) => `Quarto ${index + 1}: ${room.apartment}`).join(" · ")],
     ["Telefone", lodging.phone],
     ["Endereço", lodging.address],
     ["Check-in", date(lodging.checkIn)],

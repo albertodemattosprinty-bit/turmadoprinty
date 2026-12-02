@@ -55,7 +55,7 @@ import { buildStoreProducts, findStoreProductById, formatPriceFromCents, slugify
 import { claimAllTerm, createAllTermEntry, deleteAllTerms, deleteTermById, ensureAllTermsSchema, getAllTermById, getLatestTermByUserId, getTermByEventPageSlug, getTermQuestionOrder, listAllTermDates, listAllTermsByDate } from "./src/all-terms.js";
 import { updateLatestTermCouponByUserId } from "./src/all-terms.js";
 import { archiveAdminEventFlow, createEventCoupon, deleteEventCoupon, ensureEventFlowSchema, getEventPresentations, listAdminEventFlow, listEventCoupons, markContractorPanelReached, markEventTermSubmitted, normalizeEventPageSlug, recordProposalActivity, recordProposalVisit, resolveEventPage, resolveEventPricing, updateEventCoupon } from "./src/event-flow.js";
-import { confirmEventLodging, confirmEventPayment, createEventExpenseNote, ensureEventContractingSchema, getEventContractVenuePhoto, getEventContractWorkflow, getEventExpenseNoteFile, getEventPromoVideoFile, listUnreadEventUserIds, markEventUpdatesViewed, reportEventPayment, saveEventContractVenuePhoto, saveEventLodging, saveEventPromoVideo } from "./src/event-contracting.js";
+import { confirmEventLodging, confirmEventPayment, createEventExpenseNote, ensureEventContractingSchema, getEventContractTeamPhoto, getEventContractVenuePhoto, getEventContractWorkflow, getEventExpenseNoteFile, getEventPromoVideoFile, listUnreadEventUserIds, markEventUpdatesViewed, reportEventPayment, saveEventContractTeamMembers, saveEventContractTeamPhoto, saveEventContractVenuePhoto, saveEventLodging, saveEventPromoVideo } from "./src/event-contracting.js";
 import { buildEventPromoNarration, composeEventPromoVideo, synthesizeEventPromoNarration } from "./src/event-promo-video.js";
 import { compileProject200ExerciseVideo } from "./src/project200-exercise-video.js";
 import { EVENT_CHURCH_IMAGE_DEFAULTS, generateEventChurchArtwork } from "./src/event-church-artwork.js";
@@ -162,6 +162,7 @@ const MAX_EVENT_PROMO_VIDEO_BYTES = 250 * 1024 * 1024;
 const MAX_PROJECT200_EXERCISE_VIDEO_BYTES = 80 * 1024 * 1024;
 const MAX_EVENT_CHURCH_PHOTO_BYTES = 15 * 1024 * 1024;
 const EVENT_CONTRACT_VENUE_PHOTO_SLOTS = new Set(["stage", "audience", "entrance"]);
+const EVENT_CONTRACT_TEAM_PHOTO_SLOTS = new Set(["1", "2"]);
 const MAX_EVENT_EXPENSE_NOTE_BYTES = 20 * 1024 * 1024;
 const MAX_EVENT_PROPOSAL_SLIDE_BYTES = 15 * 1024 * 1024;
 const MAX_MINI_MEDIA_SCORE_BYTES = 30 * 1024 * 1024;
@@ -12351,15 +12352,103 @@ async function handleContractorVenuePhotoFile(request, response, slot) {
   }
 }
 
+function isContractorTeamEvent(term) {
+  return new Set(["teatro-fantoches", "teatro-palco"]).has(String(term?.answers?.presentationKey || ""));
+}
+
+function isEventLodgingRequired(answers = {}) {
+  const explicit = /^(sim|true|1)$/i.test(String(answers.lodgingRequired || "").trim());
+  const described = /hospedagem necess[aá]ria na cidade|hospedagem durante (?:o trajeto|o retorno)/i.test(String(answers.transportDescription || ""));
+  return explicit || described;
+}
+
+async function handleContractorTeamPhotoUpload(request, response, slot) {
+  const user = await requireAuth(request, response);
+  if (!user) return;
+  if (!EVENT_CONTRACT_TEAM_PHOTO_SLOTS.has(String(slot))) {
+    sendJson(response, 404, { error: "Foto de integrante não encontrada." });
+    return;
+  }
+  let uploadedKey = "";
+  try {
+    const term = await getLatestTermByUserId(user.id);
+    if (!term || !isContractorTeamEvent(term)) throw new Error("O cadastro de integrantes está disponível somente para os eventos 1 e 2.");
+    const contentType = String(request.headers["content-type"] || "").split(";")[0].trim().toLowerCase();
+    if (!new Set(["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"]).has(contentType)) {
+      sendJson(response, 400, { error: "Envie uma foto JPG, PNG, WebP ou HEIC." });
+      return;
+    }
+    const sourceBuffer = await readBinaryBody(request, MAX_EVENT_CHURCH_PHOTO_BYTES);
+    if (!sourceBuffer?.length) { sendJson(response, 400, { error: "A foto está vazia." }); return; }
+    const optimizedBuffer = await sharp(sourceBuffer, { limitInputPixels: 40000000 })
+      .rotate().resize({ width: 1200, height: 1200, fit: "inside", withoutEnlargement: true })
+      .webp({ quality: 82, effort: 4 }).toBuffer();
+    const fileName = `integrante-${slot}-${crypto.randomUUID()}.webp`;
+    uploadedKey = ["eventos", "contratantes", user.id, term.id, "fotos-equipe", fileName].join("/");
+    await getProject200PrivateR2Client().send(new PutObjectCommand({
+      Bucket: R2_PRIVATE_BUCKET, Key: uploadedKey, Body: optimizedBuffer,
+      ContentType: "image/webp", CacheControl: "private, no-store"
+    }));
+    const saved = await saveEventContractTeamPhoto(user.id, term.id, String(slot), {
+      key: uploadedKey, fileName, sizeBytes: optimizedBuffer.length
+    });
+    if (saved.previous?.key && saved.previous.key !== uploadedKey) {
+      try { await getProject200PrivateR2Client().send(new DeleteObjectCommand({ Bucket: R2_PRIVATE_BUCKET, Key: saved.previous.key })); } catch { /* mantém a foto atual salva */ }
+    }
+    sendJson(response, 201, { ok: true, photo: saved.photo });
+  } catch (error) {
+    if (uploadedKey) {
+      try { await getProject200PrivateR2Client().send(new DeleteObjectCommand({ Bucket: R2_PRIVATE_BUCKET, Key: uploadedKey })); } catch { /* não esconde a falha original */ }
+    }
+    sendJson(response, Number(error?.statusCode) || 400, { error: error instanceof Error ? error.message : "Não foi possível salvar esta foto." });
+  }
+}
+
+async function sendContractorTeamPhoto(response, photo, message) {
+  if (!photo?.key) { sendJson(response, 404, { error: message }); return; }
+  const buffer = await readProject200PrivateR2ObjectBuffer(photo.key);
+  if (!buffer.length) { sendJson(response, 404, { error: message }); return; }
+  response.writeHead(200, {
+    "Content-Type": "image/webp", "Content-Length": String(buffer.length),
+    "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"
+  });
+  response.end(buffer);
+}
+
+async function handleContractorTeamPhotoFile(request, response, slot) {
+  const user = await requireAuth(request, response);
+  if (!user) return;
+  if (!EVENT_CONTRACT_TEAM_PHOTO_SLOTS.has(String(slot))) { sendJson(response, 404, { error: "Foto de integrante não encontrada." }); return; }
+  try {
+    const term = await getLatestTermByUserId(user.id);
+    const photo = term && isContractorTeamEvent(term) ? await getEventContractTeamPhoto(term.id, String(slot)) : null;
+    if (!photo || String(photo.userId) !== String(user.id)) { sendJson(response, 404, { error: "Foto de integrante não encontrada." }); return; }
+    await sendContractorTeamPhoto(response, photo, "Foto de integrante não encontrada.");
+  } catch (error) { sendJson(response, 500, { error: error instanceof Error ? error.message : "Não foi possível abrir esta foto." }); }
+}
+
+async function handleContractorTeamMembersUpdate(request, response) {
+  const user = await requireAuth(request, response);
+  if (!user) return;
+  try {
+    const term = await getLatestTermByUserId(user.id);
+    if (!term || !isContractorTeamEvent(term)) throw new Error("O cadastro de integrantes está disponível somente para os eventos 1 e 2.");
+    const body = await readJsonBody(request);
+    const teamMembers = await saveEventContractTeamMembers(user.id, term.id, body?.members);
+    sendJson(response, 200, { ok: true, teamMembers });
+  } catch (error) { sendJson(response, 400, { error: error instanceof Error ? error.message : "Não foi possível salvar os integrantes." }); }
+}
+
 async function handleContractorLodgingUpdate(request, response) {
   const user = await requireAuth(request, response);
   if (!user) return;
   try {
     const term = await getLatestTermByUserId(user.id);
     if (!term) throw new Error("Termo do evento nao encontrado.");
+    if (!isEventLodgingRequired(term.answers || {})) throw new Error("Este evento não precisa de hospedagem.");
     await getEventContractWorkflow(term);
     const body = await readJsonBody(request);
-    const lodging = await saveEventLodging(user.id, term.id, body || {});
+    const lodging = await saveEventLodging(user.id, term.id, body || {}, term.answers || {});
     sendJson(response, 200, { ok: true, lodging });
   } catch (error) {
     sendJson(response, 400, { error: error instanceof Error ? error.message : "Nao foi possivel salvar o hotel." });
@@ -16719,6 +16808,23 @@ const server = http.createServer(async (request, response) => {
     return;
   }
 
+  if (request.method === "POST" && pathname === "/api/contractor-panel/team-members") {
+    await handleContractorTeamMembersUpdate(request, response);
+    return;
+  }
+
+  if (request.method === "POST" && pathname.match(/^\/api\/contractor-panel\/team-photos\/[12]$/)) {
+    const slot = pathname.split("/").at(-1);
+    await handleContractorTeamPhotoUpload(request, response, slot);
+    return;
+  }
+
+  if (request.method === "GET" && pathname.match(/^\/api\/contractor-panel\/team-photos\/[12]$/)) {
+    const slot = pathname.split("/").at(-1);
+    await handleContractorTeamPhotoFile(request, response, slot);
+    return;
+  }
+
   if (request.method === "POST" && pathname.match(/^\/api\/contractor-panel\/venue-photos\/(stage|audience|entrance)$/)) {
     const slot = pathname.match(/^\/api\/contractor-panel\/venue-photos\/(stage|audience|entrance)$/)[1];
     await handleContractorVenuePhotoUpload(request, response, slot);
@@ -18595,6 +18701,22 @@ const server = http.createServer(async (request, response) => {
   if (request.method === "GET" && pathname.match(/^\/api\/admin\/eventos\/users\/[^/]+\/venue-photos\/(stage|audience|entrance)$/)) {
     const match = pathname.match(/^\/api\/admin\/eventos\/users\/([^/]+)\/venue-photos\/(stage|audience|entrance)$/);
     await handleAdminEventVenuePhotoFile(request, response, decodeURIComponent(match[1]), match[2]);
+    return;
+  }
+
+  if (request.method === "GET" && pathname.match(/^\/api\/admin\/eventos\/users\/[^/]+\/team-photos\/[12]$/)) {
+    const match = pathname.match(/^\/api\/admin\/eventos\/users\/([^/]+)\/team-photos\/([12])$/);
+    const admin = await requireAdmin(request, response);
+    if (!admin) return;
+    try {
+      const userId = decodeURIComponent(match[1]);
+      const term = await getLatestTermByUserId(userId);
+      const photo = term ? await getEventContractTeamPhoto(term.id, match[2]) : null;
+      if (!photo || String(photo.userId) !== String(userId)) { sendJson(response, 404, { error: "Foto de integrante não encontrada." }); return; }
+      await sendContractorTeamPhoto(response, photo, "Foto de integrante não encontrada.");
+    } catch (error) {
+      sendJson(response, 500, { error: error instanceof Error ? error.message : "Não foi possível abrir esta foto." });
+    }
     return;
   }
 

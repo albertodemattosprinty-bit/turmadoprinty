@@ -749,9 +749,9 @@
 
   const eventTypes=[
     {id:'puppets',name:'Econômico Simples',duration:'50 min',team:2,priceCents:180000,model:1},
-    {id:'theater-music',name:'Econômico Plus',duration:'1h15',team:3,priceCents:260000,model:2},
-    {id:'complete-show',name:'Show Completo',duration:'1h30',team:4,priceCents:450000,model:3},
+    {id:'theater-music',name:'Econômico Plus',duration:'1h15',team:2,priceCents:260000,model:2},
     {id:'children-congress',name:'Congresso infantil',duration:'1h15',team:4,priceCents:340000,model:4},
+    {id:'complete-show',name:'Show Completo',duration:'1h30',team:3,priceCents:450000,model:3},
     {id:'full-congress',name:'Turma do Printy Experience',duration:'3h',team:5,priceCents:600000,model:5}
   ];
   let selectedEventTypeId='puppets';
@@ -1744,7 +1744,7 @@
         proposalInstallments:String(selectedInstallmentCount),
         proposalFinancedTotalCents:String(financedTotalCents),
         proposalInstallmentCents:String(Math.round(financedTotalCents/selectedInstallmentCount)),
-        mealAmountCents:String(mealAmounts.totalCents),mealSelectionDescription:formatMealSelectionDescription(travelPlan,mealAmounts),
+        mealAmountCents:String(mealAmounts.totalCents),mealSelectionDescription:formatMealSelectionDescription(travelPlan,mealAmounts),lodgingRequired:travelPlan.lodging?'Sim':'Nao',
         transportAmountCents:String(transportCents),transportTripType:'ROUND_TRIP',transportCityA:'Jacareí-SP',transportCityB:travelQuote.destinationLabel||eventCityName,transportDescription:travelSummary,
         freeTransport:false,freeLodging:false
       };

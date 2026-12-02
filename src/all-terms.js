@@ -39,6 +39,7 @@ const QUESTION_ORDER = [
   { key: "mealAmount", label: "Valor das refeições" },
   { key: "mealAmountCents", label: "Valor das refeições em centavos" },
   { key: "mealSelectionDescription", label: "Refeições selecionadas para pagamento" },
+  { key: "lodgingRequired", label: "Hospedagem necessária para o evento" },
   { key: "presentationName", label: "Apresentacao escolhida" },
   { key: "eventCount", label: "Quantidade de eventos" },
   { key: "unitPrice", label: "Valor por evento" },

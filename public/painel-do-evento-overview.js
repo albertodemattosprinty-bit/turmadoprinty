@@ -7,8 +7,8 @@ const slots = [
 ];
 const presentations = {
   "teatro-fantoches": { name: "Econômico Simples", duration: "50 min", team: "2 integrantes" },
-  "teatro-palco": { name: "Econômico Plus", duration: "1h15", team: "3 integrantes" },
-  "parques-arenas": { name: "Show Completo", duration: "1h30", team: "4 integrantes" },
+  "teatro-palco": { name: "Econômico Plus", duration: "1h15", team: "2 integrantes" },
+  "parques-arenas": { name: "Show Completo", duration: "1h30", team: "3 integrantes" },
   "congresso-infantil": { name: "Congresso infantil", duration: "1h15", team: "4 integrantes" },
   "show-completo-2h": { name: "Turma do Printy Experience", duration: "3h", team: "5 integrantes" }
 };
@@ -56,8 +56,8 @@ function eventStatus(payments, isDraft) {
   const overdue = !isDraft && payments.some((payment) => Number(payment.remainingCents || 0) > 0 && daysPastDue(payment.dueDate) >= 15);
   const first = payments.find((payment) => Number(payment.order) === 1) || payments[0];
   if (overdue) return ["cancelled", "Cancelado"];
-  if (Number(first?.paidCents || 0) > 0 || first?.status === "CONFIRMED") return ["confirmed", "Confirmado"];
-  return ["open", "Em aberto"];
+  if (first && (Number(first.remainingCents || 0) <= 0 || first.status === "CONFIRMED")) return ["confirmed", "Confirmado"];
+  return ["open", "Pendente"];
 }
 
 function videoDeadline(workflow) {
@@ -74,8 +74,23 @@ function videoDeadline(workflow) {
 
 function detailRow(iconName, value, label) {
   if (!value) return "";
-  return `<div class="event-overview__detail" role="group" aria-label="${esc(label)}"><img src="${esc(detailIcon(iconName))}" alt=""><span>${esc(value)}</span></div>`;
+  return `<div class="event-overview__detail" role="group" aria-label="${esc(label)}"><div class="event-overview__detail-heading"><img src="${esc(detailIcon(iconName))}" alt=""><strong>${esc(label)}</strong></div><span class="event-overview__detail-value">${esc(value)}</span></div>`;
 }
+
+function teamSize(answers = {}) {
+  return ({ "teatro-fantoches": 2, "teatro-palco": 2, "parques-arenas": 3, "congresso-infantil": 4, "show-completo-2h": 5 })[String(answers.presentationKey || "")] || 0;
+}
+
+function isTeamRegistrationEvent(answers = {}) {
+  return ["teatro-fantoches", "teatro-palco"].includes(String(answers.presentationKey || ""));
+}
+
+function needsHotel(answers = {}) {
+  return /^(sim|true|1)$/i.test(String(answers.lodgingRequired || "").trim())
+    || /hospedagem necess[aá]ria na cidade|hospedagem durante (?:o trajeto|o retorno)/i.test(String(answers.transportDescription || ""));
+}
+
+function requiredHotelRooms(answers = {}) { return teamSize(answers) === 2 ? 1 : 2; }
 
 function ensureHost() {
   let host = document.getElementById("eventOverview");
@@ -87,6 +102,8 @@ function ensureHost() {
   host.addEventListener("click", (event) => {
     if (event.target.closest("[data-photo-card]")) { openPhotoDialog(); return; }
     if (event.target.closest("[data-payment-card]")) { openPaymentDialog(); return; }
+    if (event.target.closest("[data-team-card]")) { openTeamDialog(); return; }
+    if (event.target.closest("[data-hotel-card]")) { openHotelDialog(); return; }
     const paymentButton = event.target.closest("[data-pay-id]");
     if (paymentButton) openPayment(paymentButton.dataset.payId);
   });
@@ -99,12 +116,14 @@ function ensureHost() {
       event.preventDefault();
       openPaymentDialog();
     }
+    if (event.target.closest("[data-team-card]") && ["Enter", " "].includes(event.key)) { event.preventDefault(); openTeamDialog(); }
+    if (event.target.closest("[data-hotel-card]") && ["Enter", " "].includes(event.key)) { event.preventDefault(); openHotelDialog(); }
   });
   return host;
 }
 
-function progressCard({ iconName, title, value, note, progress, extra = "", attributes = "" }) {
-  return `<article class="event-overview__card" ${attributes}><div class="event-overview__card-head"><img src="${icon(iconName)}" alt=""><span>${title}</span></div><strong class="event-overview__value">${esc(value)}</strong><div class="event-overview__track" role="progressbar" aria-label="${title}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progress}"><span style="width:${progress}%"></span></div><small class="event-overview__note">${esc(note)}</small>${extra}</article>`;
+function progressCard({ iconName, title, value, subValue = "", note, progress, extra = "", attributes = "" }) {
+  return `<article class="event-overview__card" ${attributes}><div class="event-overview__card-head"><img src="${icon(iconName)}" alt=""><span>${title}</span></div><strong class="event-overview__value">${esc(value)}</strong>${subValue ? `<small class="event-overview__subvalue">${esc(subValue)}</small>` : ""}<div class="event-overview__track" role="progressbar" aria-label="${title}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progress}"><span style="width:${progress}%"></span></div><small class="event-overview__note">${esc(note)}</small>${extra}</article>`;
 }
 
 function renderPayments(workflow) {
@@ -112,9 +131,11 @@ function renderPayments(workflow) {
   const total = payments.reduce((sum, payment) => sum + Number(payment.amountCents || 0), 0);
   const paid = payments.reduce((sum, payment) => sum + Number(payment.paidCents || 0), 0);
   const percent = total ? Math.min(100, Math.round(paid / total * 100)) : 0;
-  const value = total ? `${money(paid)} / ${money(total)}` : "—";
+  const paidInstallments = payments.filter((payment) => Number(payment.remainingCents || 0) <= 0 || payment.status === "CONFIRMED").length;
+  const value = `${paidInstallments} parcelas pagas`;
+  const subValue = `${payments.length} parcelas totais`;
   const note = total ? `${money(paid)} pagos de ${money(total)}. Toque para ver as parcelas e informar um pagamento.` : "Toque para consultar e informar os pagamentos do evento.";
-  return progressCard({ iconName: "event-money", title: "Pagamentos", value, note, progress: percent,
+  return progressCard({ iconName: "event-money", title: "Pagamentos", value, subValue, note, progress: percent,
     attributes: 'data-payment-card role="button" tabindex="0" aria-label="Abrir pagamentos do evento"' });
 }
 
@@ -138,6 +159,13 @@ function renderOverview({ term, workflow }) {
   const photos = workflow.venuePhotos || {};
   const photoCount = slots.filter((slot) => photos[slot.id]?.url).length;
   const details = presentations[answers.presentationKey] || {};
+  const teamMembers = workflow.teamMembers || [];
+  const teamPhotos = workflow.teamPhotos || {};
+  const teamPhotoCount = Object.values(teamPhotos).filter((photo) => photo?.url).length;
+  const teamComplete = isTeamRegistrationEvent(answers) && teamMembers.length === 2 && teamPhotoCount === 2;
+  const hotel = workflow.lodging || {};
+  const hotelRoomCount = requiredHotelRooms(answers);
+  const hotelComplete = Boolean(hotel.hotelName) && Array.isArray(hotel.rooms) && hotel.rooms.length === hotelRoomCount && hotel.rooms.every((room) => room.apartment);
   const placeType = String(answers.localEvento || "").trim();
   const isChurch = /igreja/i.test(placeType) || /igreja/i.test(String(answers.igreja || ""));
   const date = term?.eventDate
@@ -178,6 +206,8 @@ function renderOverview({ term, workflow }) {
         ${renderPayments(workflow)}
         ${progressCard({ iconName: "event-video", title: "Vídeo de divulgação", value: video.value, note: video.note, progress: video.progress })}
         ${progressCard({ iconName: "event-photos", title: "Fotos do local", value: `${photoCount} de 3 fotos`, note: "Toque para enviar ou revisar as fotos do evento.", progress: Math.round(photoCount / 3 * 100), attributes: 'data-photo-card role="button" tabindex="0" aria-label="Abrir envio das fotos do local"' })}
+        ${isTeamRegistrationEvent(answers) ? progressCard({ iconName: "event-team", title: "Integrantes e fotos", value: teamComplete ? "2 integrantes cadastrados" : `${teamPhotoCount} de 2 fotos`, note: teamComplete ? "Cadastro enviado para conferência. Toque para revisar." : "Toque para cadastrar os dois integrantes e enviar suas fotos.", progress: teamComplete ? 100 : Math.round(teamPhotoCount / 2 * 100), attributes: 'data-team-card role="button" tabindex="0" aria-label="Cadastrar integrantes da equipe"' }) : ""}
+        ${needsHotel(answers) ? progressCard({ iconName: "event-hotel", title: "Hotel", value: hotelComplete ? "Dados enviados" : "Adicionar hotel", subValue: hotelComplete ? `${hotelRoomCount} ${hotelRoomCount === 1 ? "quarto" : "quartos"} informado${hotelRoomCount === 1 ? "" : "s"}` : "", note: hotelComplete ? (hotel.status === "CONFIRMED" ? "Hotel confirmado. Toque para revisar." : "Aguardando conferência da equipe. Toque para revisar.") : "Toque para informar o hotel e os apartamentos da equipe.", progress: hotelComplete ? 100 : 0, attributes: 'data-hotel-card role="button" tabindex="0" aria-label="Adicionar os dados do hotel"' }) : ""}
       </div>
       <section class="event-overview__details" aria-label="Informações do evento">${rows}</section>
     </div>`;
@@ -194,7 +224,7 @@ function ensurePaymentDialog() {
   dialog.id = "eventPaymentDialog";
   dialog.className = "event-payment-dialog";
   dialog.hidden = true;
-  dialog.innerHTML = `<div class="event-payment-dialog__card" role="dialog" aria-modal="true" aria-labelledby="eventPaymentTitle"><header class="event-payment-dialog__header"><h2 id="eventPaymentTitle">Pagamentos do evento</h2><button class="event-payment-dialog__x" type="button" data-payment-close aria-label="Fechar">×</button></header><div id="eventPaymentList"></div><form id="eventPaymentForm" hidden><p id="eventPaymentSummary"></p><label>Valor pago<input id="eventPaymentAmount" type="number" min="0.01" step="0.01" inputmode="decimal"></label><p id="eventPaymentFeedback" class="event-payment-dialog__feedback" role="status" aria-live="polite"></p><div class="event-payment-dialog__actions"><button class="event-payment-dialog__back" type="button" data-payment-back>Voltar às parcelas</button><button class="event-payment-dialog__submit" type="submit" id="eventPaymentSubmit">Confirmar como pago</button></div></form></div>`;
+  dialog.innerHTML = `<div class="event-payment-dialog__card" role="dialog" aria-modal="true" aria-labelledby="eventPaymentTitle"><header class="event-payment-dialog__header"><h2 id="eventPaymentTitle">Pagamentos do evento</h2><button class="event-payment-dialog__x" type="button" data-payment-close aria-label="Fechar">×</button></header><div id="eventPaymentList"></div><form id="eventPaymentForm" hidden><p id="eventPaymentSummary"></p><div class="event-payment-full-amount"><span>Valor integral restante da parcela</span><strong id="eventPaymentAmountDisplay"></strong></div><p id="eventPaymentFeedback" class="event-payment-dialog__feedback" role="status" aria-live="polite"></p><div class="event-payment-dialog__actions"><button class="event-payment-dialog__back" type="button" data-payment-back>Voltar às parcelas</button><button class="event-payment-dialog__submit" type="submit" id="eventPaymentSubmit">Confirmar pagamento integral</button></div></form></div>`;
   dialog.addEventListener("click", (event) => {
     if (event.target === dialog || event.target.closest("[data-payment-close]")) dialog.hidden = true;
     if (event.target.closest("[data-payment-back]")) {
@@ -221,7 +251,7 @@ function openPaymentDialog() {
     const paid = Number(payment.paidCents || 0);
     const remaining = Number(payment.remainingCents || 0);
     const canPay = remaining > 0 && payment.status !== "REVIEW";
-    return `<article class="event-payment-row"><span class="event-payment-row__dot event-payment-row__dot--${tone}" aria-hidden="true"></span><div class="event-payment-row__info"><strong>${Number(payment.order) || ""}ª parcela · ${esc(payment.amount)}</strong><span>${esc(label)} · ${esc(due)}</span><small>${paid ? `${money(paid)} pagos` : "Ainda não pago"}${remaining ? ` · saldo ${money(remaining)}` : ""}</small></div>${canPay ? `<button class="event-overview__button" type="button" data-pay-id="${esc(payment.id)}">Informar pagamento</button>` : payment.status === "REVIEW" ? `<strong class="event-payment-row__paid">Em análise</strong>` : `<strong class="event-payment-row__paid">Pago</strong>`}</article>`;
+    return `<article class="event-payment-row"><span class="event-payment-row__dot event-payment-row__dot--${tone}" aria-hidden="true"></span><div class="event-payment-row__info"><strong>${Number(payment.order) || ""}ª parcela · ${esc(payment.amount)}</strong><span><b class="event-payment-row__status event-payment-row__status--${tone}">${esc(label)}</b> · ${esc(due)}</span><small>${paid ? `${money(paid)} pagos` : "Ainda não pago"}${remaining ? ` · saldo ${money(remaining)}` : ""}</small></div>${canPay ? `<button class="event-overview__button" type="button" data-pay-id="${esc(payment.id)}">Informar pagamento</button>` : payment.status === "REVIEW" ? `<strong class="event-payment-row__paid">Em análise</strong>` : `<strong class="event-payment-row__paid">Pago</strong>`}</article>`;
   }).join("") : `<p class="event-payment-dialog__empty">Não há parcelas disponíveis para pagamento neste momento.</p>`;
   dialog.hidden = false;
 }
@@ -232,11 +262,215 @@ function openPayment(paymentId) {
   if (!payment) return;
   activePayment = payment;
   document.getElementById("eventPaymentSummary").textContent = `${payment.order}ª parcela · saldo de ${payment.remaining}`;
-  document.getElementById("eventPaymentAmount").value = (Number(payment.remainingCents || 0) / 100).toFixed(2);
-  document.getElementById("eventPaymentAmount").max = (Number(payment.remainingCents || 0) / 100).toFixed(2);
+  document.getElementById("eventPaymentAmountDisplay").textContent = money(payment.remainingCents);
   document.getElementById("eventPaymentFeedback").textContent = "";
   document.getElementById("eventPaymentList").hidden = true;
   document.getElementById("eventPaymentForm").hidden = false;
+}
+
+function ensureValidationDialog() {
+  if (document.getElementById("eventValidationDialog")) return;
+  const dialog = document.createElement("section");
+  dialog.id = "eventValidationDialog";
+  dialog.className = "event-validation-dialog";
+  dialog.hidden = true;
+  dialog.setAttribute("role", "alertdialog");
+  dialog.setAttribute("aria-modal", "true");
+  dialog.innerHTML = `<div class="event-validation-dialog__card"><h2>Confira os dados</h2><p id="eventValidationMessage"></p><button class="event-overview__button" type="button" data-validation-ok>Entendi</button></div>`;
+  dialog.addEventListener("click", (event) => {
+    if (event.target.closest("[data-validation-ok]")) dialog.hidden = true;
+  });
+  document.body.appendChild(dialog);
+}
+
+function showValidationDialog(message) {
+  ensureValidationDialog();
+  document.getElementById("eventValidationMessage").textContent = message;
+  const dialog = document.getElementById("eventValidationDialog");
+  dialog.hidden = false;
+  dialog.querySelector("[data-validation-ok]")?.focus();
+}
+
+function ensureTeamDialog() {
+  if (document.getElementById("eventTeamDialog")) return;
+  const dialog = document.createElement("section");
+  dialog.id = "eventTeamDialog";
+  dialog.className = "event-form-dialog";
+  dialog.hidden = true;
+  dialog.setAttribute("role", "dialog");
+  dialog.setAttribute("aria-modal", "true");
+  dialog.setAttribute("aria-labelledby", "eventTeamTitle");
+  dialog.innerHTML = `<div class="event-form-dialog__card"><header class="event-form-dialog__header"><div><img src="${icon("event-team")}" alt=""><div><p>Equipe do evento</p><h2 id="eventTeamTitle">Adicione os dois integrantes</h2></div></div><button type="button" data-team-close aria-label="Fechar">×</button></header><p class="event-form-dialog__intro">Informe os dados, o peso usado na validação interna e envie uma foto de cada integrante.</p><form id="eventTeamForm" novalidate><div id="eventTeamFields"></div><p class="event-form-dialog__feedback" id="eventTeamFeedback" role="status" aria-live="polite"></p><button class="event-overview__button" id="eventTeamSubmit" type="submit">Salvar integrantes</button></form></div>`;
+  dialog.addEventListener("click", (event) => {
+    if (event.target === dialog || event.target.closest("[data-team-close]")) closeFormDialog(dialog);
+  });
+  dialog.addEventListener("change", (event) => {
+    const input = event.target.closest("[data-team-photo]");
+    if (!input) return;
+    const label = dialog.querySelector(`[data-team-photo-name="${input.dataset.teamPhoto}"]`);
+    if (label) label.textContent = input.files?.[0]?.name || "Nenhuma foto selecionada";
+  });
+  dialog.querySelector("#eventTeamForm").addEventListener("submit", (event) => { event.preventDefault(); void submitTeamMembers(); });
+  document.body.appendChild(dialog);
+}
+
+function closeFormDialog(dialog) {
+  dialog.hidden = true;
+  document.body.style.overflow = "";
+}
+
+function openTeamDialog() {
+  if (!isTeamRegistrationEvent(photoContext?.term?.answers || {})) return;
+  ensureTeamDialog();
+  const saved = photoContext.workflow.teamMembers || [];
+  const photos = photoContext.workflow.teamPhotos || {};
+  document.getElementById("eventTeamFields").innerHTML = [0, 1].map((index) => {
+    const member = saved[index] || {};
+    const photo = photos[String(index + 1)] || member.photo;
+    return `<fieldset class="event-team-member"><legend>Integrante ${index + 1}</legend><label>Nome<input name="member${index + 1}Name" maxlength="120" required value="${esc(member.name || "")}"></label><div class="event-team-member__grid"><label>Altura (m)<input name="member${index + 1}Height" type="number" inputmode="decimal" min="1.70" max="1.80" step="0.01" required value="${member.heightCm ? (Number(member.heightCm) / 100).toFixed(2) : ""}" placeholder="1,75"></label><label>Peso (kg)<input name="member${index + 1}Weight" type="number" inputmode="decimal" min="1" max="250" step="0.1" required value="${member.weightKg || ""}" placeholder="70"></label></div><label>Gênero<select name="member${index + 1}Gender" required><option value="">Selecione</option><option value="MASCULINO" ${member.gender === "MASCULINO" ? "selected" : ""}>Masculino</option><option value="FEMININO" ${member.gender === "FEMININO" ? "selected" : ""}>Feminino</option></select></label><label class="event-team-member__photo">Foto do integrante<input type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif" data-team-photo="${index + 1}"><small data-team-photo-name="${index + 1}">${photo?.url ? "Foto já enviada · escolha outra para substituir" : "Nenhuma foto selecionada"}</small></label></fieldset>`;
+  }).join("");
+  document.getElementById("eventTeamFeedback").textContent = "";
+  const dialog = document.getElementById("eventTeamDialog");
+  dialog.hidden = false;
+  document.body.style.overflow = "hidden";
+  dialog.querySelector("[name=member1Name]")?.focus();
+}
+
+async function submitTeamMembers() {
+  const dialog = document.getElementById("eventTeamDialog");
+  const form = document.getElementById("eventTeamForm");
+  const feedback = document.getElementById("eventTeamFeedback");
+  const members = [1, 2].map((index) => {
+    const heightMeters = Number(form.elements[`member${index}Height`].value);
+    return {
+      name: form.elements[`member${index}Name`].value.trim(),
+      heightCm: heightMeters * 100,
+      weightKg: Number(form.elements[`member${index}Weight`].value),
+      gender: form.elements[`member${index}Gender`].value,
+      file: dialog.querySelector(`[data-team-photo="${index}"]`).files?.[0] || null
+    };
+  });
+  for (const member of members) {
+    if (member.name.length < 2) { showValidationDialog("Informe o nome dos dois integrantes."); return; }
+    if (member.gender !== "MASCULINO") { showValidationDialog("Para estes eventos, o cadastro aceita apenas integrantes masculinos."); return; }
+    if (member.heightCm < 170 || member.heightCm > 180) { showValidationDialog("A altura precisa ficar entre 1,70 m e 1,80 m."); return; }
+    if (!Number.isFinite(member.weightKg) || member.weightKg < 1 || member.weightKg > 250) { showValidationDialog("Informe o peso em quilogramas para validar o cadastro."); return; }
+    const bmi = member.weightKg / ((member.heightCm / 100) ** 2);
+    if (bmi < 18 || bmi > 26) { showValidationDialog("O peso e a altura informados não atendem aos critérios internos da equipe."); return; }
+  }
+  for (let index = 0; index < members.length; index += 1) {
+    const member = members[index];
+    const savedPhoto = photoContext.workflow.teamPhotos?.[String(index + 1)] || photoContext.workflow.teamMembers?.[index]?.photo;
+    if (!member.file && !savedPhoto?.url) { showValidationDialog(`Envie a foto do integrante ${index + 1}.`); return; }
+    if (member.file && (member.file.size > 15 * 1024 * 1024 || !/^image\/(jpeg|png|webp|heic|heif)$/i.test(member.file.type))) {
+      showValidationDialog("Escolha fotos JPG, PNG, WebP ou HEIC de até 15 MB."); return;
+    }
+  }
+  const button = document.getElementById("eventTeamSubmit");
+  button.disabled = true;
+  feedback.textContent = "Enviando dados e fotos…";
+  try {
+    for (let index = 0; index < members.length; index += 1) {
+      const file = members[index].file;
+      if (!file) continue;
+      const response = await fetch(`/api/contractor-panel/team-photos/${index + 1}`, {
+        method: "POST", headers: { ...auth(), "Content-Type": file.type, "X-File-Name": encodeURIComponent(file.name) }, body: file
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.error || "Não foi possível enviar a foto do integrante.");
+      photoContext.workflow.teamPhotos ||= {};
+      photoContext.workflow.teamPhotos[String(index + 1)] = payload.photo;
+    }
+    const response = await fetch("/api/contractor-panel/team-members", {
+      method: "POST", headers: { ...auth(), "Content-Type": "application/json" },
+      body: JSON.stringify({ members: members.map(({ file, ...member }) => member) })
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(payload.error || "Não foi possível salvar os integrantes.");
+    photoContext.workflow.teamMembers = payload.teamMembers || [];
+    renderOverview(photoContext);
+    document.getElementById("eventTeamFeedback").textContent = "Cadastro enviado para conferência.";
+    setTimeout(() => closeFormDialog(dialog), 700);
+  } catch (error) { feedback.textContent = error.message || "Não foi possível salvar os integrantes."; }
+  finally { button.disabled = false; }
+}
+
+let hotelStep = 0;
+let hotelDraft = { hotelName: "", rooms: [] };
+
+function ensureHotelDialog() {
+  if (document.getElementById("eventHotelDialog")) return;
+  const dialog = document.createElement("section");
+  dialog.id = "eventHotelDialog";
+  dialog.className = "event-form-dialog";
+  dialog.hidden = true;
+  dialog.setAttribute("role", "dialog");
+  dialog.setAttribute("aria-modal", "true");
+  dialog.setAttribute("aria-labelledby", "eventHotelTitle");
+  dialog.innerHTML = `<div class="event-form-dialog__card"><header class="event-form-dialog__header"><div><img src="${icon("event-hotel")}" alt=""><div><p>Hospedagem da equipe</p><h2 id="eventHotelTitle">Adicionar hotel</h2></div></div><button type="button" data-hotel-close aria-label="Fechar">×</button></header><p class="event-form-dialog__intro" id="eventHotelIntro"></p><form id="eventHotelForm"><div id="eventHotelFields"></div><p class="event-form-dialog__feedback" id="eventHotelFeedback" role="status" aria-live="polite"></p><div class="event-form-dialog__actions"><button type="button" data-hotel-back>Voltar</button><button class="event-overview__button" id="eventHotelNext" data-hotel-next type="button">Próximo quarto</button><button class="event-overview__button" id="eventHotelSubmit" type="submit">Salvar hotel</button></div></form></div>`;
+  dialog.addEventListener("click", (event) => {
+    if (event.target === dialog || event.target.closest("[data-hotel-close]")) closeFormDialog(dialog);
+    if (event.target.closest("[data-hotel-back]")) { storeHotelStep(); hotelStep = Math.max(0, hotelStep - 1); renderHotelStep(); }
+    if (event.target.closest("[data-hotel-next]")) {
+      storeHotelStep();
+      if (!hotelDraft.hotelName || !hotelDraft.rooms[hotelStep]?.apartment) { showValidationDialog("Informe o nome do hotel e o apartamento deste quarto."); return; }
+      hotelStep += 1;
+      renderHotelStep();
+    }
+  });
+  dialog.querySelector("#eventHotelForm").addEventListener("submit", (event) => { event.preventDefault(); void submitHotel(); });
+  document.body.appendChild(dialog);
+}
+
+function openHotelDialog() {
+  if (!needsHotel(photoContext?.term?.answers || {})) return;
+  ensureHotelDialog();
+  const current = photoContext.workflow.lodging || {};
+  hotelDraft = { hotelName: current.hotelName || "", rooms: Array.from({ length: requiredHotelRooms(photoContext.term.answers) }, (_, index) => ({ apartment: current.rooms?.[index]?.apartment || "" })) };
+  hotelStep = 0;
+  document.getElementById("eventHotelFeedback").textContent = "";
+  const dialog = document.getElementById("eventHotelDialog");
+  dialog.hidden = false;
+  document.body.style.overflow = "hidden";
+  renderHotelStep();
+}
+
+function storeHotelStep() {
+  const name = document.getElementById("eventHotelName");
+  const apartment = document.getElementById("eventHotelApartment");
+  if (name) hotelDraft.hotelName = name.value.trim();
+  if (apartment) hotelDraft.rooms[hotelStep] = { apartment: apartment.value.trim() };
+}
+
+function renderHotelStep() {
+  const total = hotelDraft.rooms.length;
+  const existingRoom = hotelDraft.rooms[hotelStep] || { apartment: "" };
+  document.getElementById("eventHotelIntro").textContent = `Quarto ${hotelStep + 1} de ${total}. Este evento precisa de ${total} ${total === 1 ? "quarto" : "quartos"}.`;
+  document.getElementById("eventHotelFields").innerHTML = `${hotelStep === 0 ? `<label>Nome do hotel<input id="eventHotelName" maxlength="180" required value="${esc(hotelDraft.hotelName)}" placeholder="Nome do hotel"></label>` : `<p class="event-hotel-summary">${esc(hotelDraft.hotelName)}</p>`}<label>Apartamento / quarto ${hotelStep + 1}<input id="eventHotelApartment" maxlength="80" required value="${esc(existingRoom.apartment)}" placeholder="Ex.: 204"></label>`;
+  document.querySelector("[data-hotel-back]").hidden = hotelStep === 0;
+  document.getElementById("eventHotelNext").hidden = hotelStep >= total - 1;
+  document.getElementById("eventHotelSubmit").hidden = hotelStep < total - 1;
+  document.getElementById("eventHotelApartment")?.focus();
+}
+
+async function submitHotel() {
+  storeHotelStep();
+  if (!hotelDraft.hotelName || hotelDraft.rooms.some((room) => !room.apartment)) { showValidationDialog("Informe o nome do hotel e os apartamentos de todos os quartos."); return; }
+  const button = document.getElementById("eventHotelSubmit");
+  const feedback = document.getElementById("eventHotelFeedback");
+  button.disabled = true;
+  feedback.textContent = "Salvando os dados do hotel…";
+  try {
+    const response = await fetch("/api/contractor-panel/lodging", {
+      method: "PUT", headers: { ...auth(), "Content-Type": "application/json" }, body: JSON.stringify(hotelDraft)
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(payload.error || "Não foi possível salvar os dados do hotel.");
+    photoContext.workflow.lodging = payload.lodging;
+    renderOverview(photoContext);
+    closeFormDialog(document.getElementById("eventHotelDialog"));
+  } catch (error) { feedback.textContent = error.message || "Não foi possível salvar os dados do hotel."; }
+  finally { button.disabled = false; }
 }
 
 function ensurePhotoDialog() {
@@ -347,10 +581,9 @@ async function uploadPhoto(input) {
 
 async function submitPayment() {
   if (!activePayment) return;
-  const input = document.getElementById("eventPaymentAmount");
   const feedback = document.getElementById("eventPaymentFeedback");
-  const amountCents = Math.round(Number(input.value) * 100);
-  if (amountCents < 1 || amountCents > Number(activePayment.remainingCents || 0)) { feedback.textContent = "Informe um valor válido até o saldo restante."; return; }
+  const amountCents = Number(activePayment.remainingCents || 0);
+  if (amountCents < 1) { feedback.textContent = "Esta parcela já foi paga."; return; }
   const button = document.getElementById("eventPaymentSubmit");
   button.disabled = true;
   feedback.textContent = "Registrando pagamento…";

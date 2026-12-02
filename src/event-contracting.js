@@ -42,8 +42,13 @@ function mapPayment(row) {
 
 function mapLodging(row) {
   if (!row) return null;
+  let rooms = row.rooms || [];
+  if (typeof rooms === "string") {
+    try { rooms = JSON.parse(rooms); } catch { rooms = []; }
+  }
   return {
     hotelName: row.hotel_name || "",
+    rooms: Array.isArray(rooms) ? rooms : [],
     phone: row.phone || "",
     address: row.address || "",
     checkIn: dateOnly(row.check_in),
@@ -83,6 +88,47 @@ function mapVenuePhotos(row) {
       adminUrl: row?.user_id
         ? `/api/admin/eventos/users/${encodeURIComponent(row.user_id)}/venue-photos/${slot}`
         : ""
+    } : null];
+  }));
+}
+
+function mapTeamMembers(row) {
+  let members = row?.team_members || [];
+  let photos = row?.team_photos || {};
+  if (typeof members === "string") { try { members = JSON.parse(members); } catch { members = []; } }
+  if (typeof photos === "string") { try { photos = JSON.parse(photos); } catch { photos = {}; } }
+  if (!Array.isArray(members)) members = [];
+  return members.map((member, index) => {
+    const slot = String(index + 1);
+    const photo = photos?.[slot];
+    return {
+      name: String(member?.name || ""),
+      heightCm: Number(member?.heightCm || 0),
+      weightKg: Number(member?.weightKg || 0),
+      gender: String(member?.gender || ""),
+      photo: photo?.key ? {
+        fileName: String(photo.fileName || `integrante-${slot}.webp`),
+        contentType: "image/webp",
+        sizeBytes: Number(photo.sizeBytes || 0),
+        url: `/api/contractor-panel/team-photos/${slot}`,
+        adminUrl: row?.user_id
+          ? `/api/admin/eventos/users/${encodeURIComponent(row.user_id)}/team-photos/${slot}`
+          : ""
+      } : null
+    };
+  });
+}
+
+function mapTeamPhotos(row) {
+  let photos = row?.team_photos || {};
+  if (typeof photos === "string") { try { photos = JSON.parse(photos); } catch { photos = {}; } }
+  return Object.fromEntries(["1", "2"].map((slot) => {
+    const photo = photos?.[slot];
+    return [slot, photo?.key ? {
+      fileName: String(photo.fileName || `integrante-${slot}.webp`),
+      sizeBytes: Number(photo.sizeBytes || 0),
+      url: `/api/contractor-panel/team-photos/${slot}`,
+      adminUrl: row?.user_id ? `/api/admin/eventos/users/${encodeURIComponent(row.user_id)}/team-photos/${slot}` : ""
     } : null];
   }));
 }
@@ -135,13 +181,14 @@ export async function ensureEventContractingSchema() {
           term_id uuid primary key references "all-terms"(id) on delete cascade,
           user_id uuid not null references users(id) on delete cascade,
           hotel_name text not null default '', phone text not null default '', address text not null default '',
-          check_in date, check_out date, notes text not null default '',
+          check_in date, check_out date, notes text not null default '', rooms jsonb not null default '[]'::jsonb,
           status text not null default 'PENDING' check (status in ('PENDING', 'REVIEW', 'CONFIRMED')),
           submitted_at timestamptz, admin_confirmed_at timestamptz,
           admin_confirmed_by_user_id uuid references users(id) on delete set null,
           created_at timestamptz not null default now(), updated_at timestamptz not null default now()
         );
       `);
+      await query(`alter table event_contract_lodging add column if not exists rooms jsonb not null default '[]'::jsonb;`);
       await query(`
         create table if not exists event_contract_assets (
           term_id uuid primary key references "all-terms"(id) on delete cascade,
@@ -149,11 +196,15 @@ export async function ensureEventContractingSchema() {
           promo_video_key text, promo_video_url text, promo_video_name text,
           promo_video_content_type text, promo_video_size bigint,
           venue_photos jsonb not null default '{}'::jsonb,
+          team_members jsonb not null default '[]'::jsonb,
+          team_photos jsonb not null default '{}'::jsonb,
           uploaded_by_user_id uuid references users(id) on delete set null,
           created_at timestamptz not null default now(), updated_at timestamptz not null default now()
         );
       `);
       await query(`alter table event_contract_assets add column if not exists venue_photos jsonb not null default '{}'::jsonb;`);
+      await query(`alter table event_contract_assets add column if not exists team_members jsonb not null default '[]'::jsonb;`);
+      await query(`alter table event_contract_assets add column if not exists team_photos jsonb not null default '{}'::jsonb;`);
       await query(`
         create table if not exists event_admin_updates (
           id uuid primary key default gen_random_uuid(),
@@ -228,6 +279,8 @@ export async function getEventContractWorkflow(term, { includeDraftPayments = fa
       lodging: null,
       promoVideo: null,
       venuePhotos: mapVenuePhotos(null),
+      teamMembers: [],
+      teamPhotos: mapTeamPhotos(null),
       expenseNotes: []
     };
   }
@@ -245,6 +298,8 @@ export async function getEventContractWorkflow(term, { includeDraftPayments = fa
     lodging: mapLodging(lodgingResult.rows[0]),
     promoVideo: mapAsset(assetResult.rows[0]),
     venuePhotos: mapVenuePhotos(assetResult.rows[0]),
+    teamMembers: mapTeamMembers(assetResult.rows[0]),
+    teamPhotos: mapTeamPhotos(assetResult.rows[0]),
     expenseNotes: expenseNoteResult.rows.map(mapExpenseNote)
   };
 }
@@ -262,7 +317,7 @@ export async function reportEventPayment(userId, paymentId, amountCents) {
   if (payment.status === "REVIEW") throw new Error("Este pagamento ja esta em analise.");
   const remaining = Math.max(0, Number(payment.amount_cents || 0) - Number(payment.paid_cents || 0));
   if (remaining < 1) throw new Error("Este pagamento ja foi quitado.");
-  if (!Number.isInteger(requested) || requested < 1 || requested > remaining) throw new Error(`Informe um valor entre R$ 0,01 e ${money(remaining)}.`);
+  if (!Number.isInteger(requested) || requested !== remaining) throw new Error(`Para esta parcela, informe o valor integral de ${money(remaining)}.`);
   const result = await query(`
     update event_contract_payments
        set paid_cents = least(amount_cents, paid_cents + $1),
@@ -335,6 +390,63 @@ export async function getEventContractVenuePhoto(termId, slot) {
   return { userId: result.rows[0].user_id, ...photo };
 }
 
+export async function saveEventContractTeamPhoto(userId, termId, slot, asset) {
+  await ensureEventContractingSchema();
+  if (!new Set(["1", "2"]).has(String(slot))) throw new Error("Integrante não encontrado.");
+  if (!asset?.key || !asset?.fileName || !Number(asset?.sizeBytes)) throw new Error("A foto enviada está incompleta.");
+  const current = await query(`select team_photos -> $3 as photo from event_contract_assets where term_id = $1 and user_id = $2 limit 1`, [termId, userId, String(slot)]);
+  let previous = current.rows[0]?.photo || null;
+  if (typeof previous === "string") { try { previous = JSON.parse(previous); } catch { previous = null; } }
+  const photo = { key: asset.key, fileName: asset.fileName, sizeBytes: Number(asset.sizeBytes), updatedAt: new Date().toISOString() };
+  const saved = await query(`
+    insert into event_contract_assets (term_id, user_id, team_photos)
+    values ($1, $2, jsonb_build_object($3::text, $4::jsonb))
+    on conflict (term_id) do update
+       set team_photos = jsonb_set(coalesce(event_contract_assets.team_photos, '{}'::jsonb), array[$3::text], $4::jsonb, true),
+           updated_at = now()
+     where event_contract_assets.user_id = $2
+    returning user_id
+  `, [termId, userId, String(slot), JSON.stringify(photo)]);
+  if (!saved.rows[0]) throw new Error("Evento não encontrado para salvar a foto.");
+  return { photo: { fileName: photo.fileName, sizeBytes: photo.sizeBytes, url: `/api/contractor-panel/team-photos/${slot}` }, previous };
+}
+
+export async function getEventContractTeamPhoto(termId, slot) {
+  await ensureEventContractingSchema();
+  if (!new Set(["1", "2"]).has(String(slot))) return null;
+  const result = await query(`select user_id, team_photos -> $2 as photo from event_contract_assets where term_id = $1 limit 1`, [termId, String(slot)]);
+  let photo = result.rows[0]?.photo || null;
+  if (typeof photo === "string") { try { photo = JSON.parse(photo); } catch { photo = null; } }
+  if (!photo?.key) return null;
+  return { userId: result.rows[0].user_id, ...photo };
+}
+
+export async function saveEventContractTeamMembers(userId, termId, inputMembers) {
+  await ensureEventContractingSchema();
+  if (!Array.isArray(inputMembers) || inputMembers.length !== 2) throw new Error("Cadastre os dois integrantes da equipe.");
+  const members = inputMembers.map((member) => {
+    const name = String(member?.name || "").trim().slice(0, 120);
+    const heightCm = Number(member?.heightCm);
+    const weightKg = Number(member?.weightKg);
+    const gender = String(member?.gender || "").trim().toUpperCase();
+    if (name.length < 2) throw new Error("Informe o nome completo dos dois integrantes.");
+    if (!Number.isFinite(heightCm) || heightCm < 170 || heightCm > 180) throw new Error("A altura dos integrantes deve ficar entre 1,70 m e 1,80 m.");
+    if (gender !== "MASCULINO") throw new Error("Para este evento, o cadastro aceita apenas integrantes masculinos.");
+    if (!Number.isFinite(weightKg) || weightKg < 1 || weightKg > 250) throw new Error("Informe o peso em quilogramas para validar o cadastro.");
+    const bmi = weightKg / ((heightCm / 100) ** 2);
+    if (bmi < 18 || bmi > 26) throw new Error("O peso e a altura informados não atendem aos critérios internos da equipe.");
+    return { name, heightCm: Math.round(heightCm), weightKg: Math.round(weightKg * 10) / 10, gender };
+  });
+  const current = await query(`select team_photos from event_contract_assets where term_id = $1 and user_id = $2 limit 1`, [termId, userId]);
+  let photos = current.rows[0]?.team_photos || {};
+  if (typeof photos === "string") { try { photos = JSON.parse(photos); } catch { photos = {}; } }
+  if (!photos?.["1"]?.key || !photos?.["2"]?.key) throw new Error("Envie a foto dos dois integrantes antes de salvar.");
+  const saved = await query(`update event_contract_assets set team_members = $1::jsonb, updated_at = now() where term_id = $2 and user_id = $3 returning team_members`, [JSON.stringify(members), termId, userId]);
+  if (!saved.rows[0]) throw new Error("Evento não encontrado.");
+  await addUpdate(termId, userId, "TEAM_MEMBERS_SUBMITTED", { count: members.length });
+  return mapTeamMembers({ user_id: userId, team_members: saved.rows[0].team_members, team_photos: photos });
+}
+
 export async function confirmEventPayment(adminId, userId, paymentId) {
   await ensureEventContractingSchema();
   const result = await query(`
@@ -350,17 +462,21 @@ export async function confirmEventPayment(adminId, userId, paymentId) {
 }
 
 
-export async function saveEventLodging(userId, termId, input = {}) {
+export async function saveEventLodging(userId, termId, input = {}, answers = {}) {
   await ensureEventContractingSchema();
   const hotelName = String(input.hotelName || "").trim().slice(0, 180);
   if (!hotelName) throw new Error("Informe o nome do hotel.");
+  const presentationKey = String(answers.presentationKey || "");
+  const teamCount = ({ "teatro-fantoches": 2, "teatro-palco": 2, "parques-arenas": 3, "congresso-infantil": 4, "show-completo-2h": 5 })[presentationKey] || 2;
+  const expectedRoomCount = teamCount === 2 ? 1 : 2;
+  const rooms = Array.isArray(input.rooms) ? input.rooms.slice(0, 3).map((room) => ({ apartment: String(room?.apartment || "").trim().slice(0, 80) })) : [];
+  if (rooms.length !== expectedRoomCount || rooms.some((room) => !room.apartment)) throw new Error(`Informe ${expectedRoomCount === 1 ? "o apartamento" : "os apartamentos"} de ${expectedRoomCount} ${expectedRoomCount === 1 ? "quarto" : "quartos"}.`);
   const result = await query(`
-    update event_contract_lodging set hotel_name = $1, phone = $2, address = $3,
-      check_in = nullif($4, '')::date, check_out = nullif($5, '')::date, notes = $6,
+    update event_contract_lodging set hotel_name = $1, rooms = $2::jsonb,
       status = 'REVIEW', submitted_at = now(), admin_confirmed_at = null,
       admin_confirmed_by_user_id = null, updated_at = now()
-    where term_id = $7 and user_id = $8 returning *
-  `, [hotelName, String(input.phone || "").trim().slice(0, 80), String(input.address || "").trim().slice(0, 300), dateOnly(input.checkIn), dateOnly(input.checkOut), String(input.notes || "").trim().slice(0, 2000), termId, userId]);
+    where term_id = $3 and user_id = $4 returning *
+  `, [hotelName, JSON.stringify(rooms), termId, userId]);
   if (!result.rows[0]) throw new Error("Evento nao encontrado.");
   await addUpdate(termId, userId, "LODGING_SUBMITTED", { hotelName });
   return mapLodging(result.rows[0]);
