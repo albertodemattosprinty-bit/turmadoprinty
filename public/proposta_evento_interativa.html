@@ -412,7 +412,8 @@
           <div class="cap" data-cap="500" onclick="selectCap(500)"><b></b>500<br>pessoas</div>
           <div class="cap" data-cap="1000+" onclick="selectCap('1000+')"><b></b>1000+<br>pessoas</div>
         </div>
-        <button class="primary" onclick="continueToEventType()">PRÓXIMO &nbsp;›</button>
+        <div class="route-status" id="capacityStatus" role="status" aria-live="polite"></div>
+        <button class="primary" id="capacityContinue" onclick="continueToEventType()">PRÓXIMO &nbsp;›</button>
         <button class="back-button" onclick="go(4)">VOLTAR À DATA</button>
       </div>
     </section>
@@ -1277,19 +1278,13 @@
     selectedEventTypeId=eventAt(index+delta).id;
     renderEventTypes();
   }
-  async function continueFromCity(){
+  function continueFromCity(){
     const city=document.getElementById('city').value.trim();
     const status=document.getElementById('cityStatus');
-    const button=document.getElementById('cityContinue');
     if(!isValidProposalCity(city)){status.textContent='Informe o nome da cidade do evento.';return}
-    status.textContent='Calculando a distância da rota…';
-    button.disabled=true;
-    try{
-      await requestTravelQuote(city);
-      status.textContent='';
-      go(3);
-    }catch(error){status.textContent=error.message||'Não foi possível calcular a distância agora. Confira a cidade e tente novamente.'}
-    finally{button.disabled=false}
+    status.textContent='';
+    prefetchTravelQuote();
+    go(3);
   }
   function continueToDate(){
     if(!document.getElementById('eventTime').value){document.getElementById('timeStatus').textContent='Informe o horário do evento para continuar.';return}
@@ -1301,11 +1296,22 @@
     document.getElementById('dateStatus').textContent='';
     go(5);
   }
-  function continueToEventType(){
+  async function continueToEventType(){
     if(!document.getElementById('eventDate').value){document.getElementById('dateStatus').textContent='Escolha o dia do evento para continuar.';return}
     document.getElementById('dateStatus').textContent='';
-    renderEventTypes();
-    go(6);
+    const city=document.getElementById('city').value.trim();
+    const status=document.getElementById('capacityStatus');
+    const button=document.getElementById('capacityContinue');
+    if(!isValidProposalCity(city)){go(2);document.getElementById('cityStatus').textContent='Informe o nome da cidade do evento.';return}
+    button.disabled=true;
+    status.textContent=travelQuote&&travelQuoteCity===city?'':'Finalizando o cálculo da rota…';
+    try{
+      await requestTravelQuote(city);
+      status.textContent='';
+      renderEventTypes();
+      go(6);
+    }catch(error){status.textContent=error.message||'Não foi possível calcular a distância. Volte à cidade e tente novamente.'}
+    finally{button.disabled=false}
   }
   function continueToAddress(){
     const church=document.getElementById('churchName').value.trim();
