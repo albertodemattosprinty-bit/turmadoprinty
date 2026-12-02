@@ -15280,13 +15280,13 @@ async function handleEventProposalDistanceRequest(request, response) {
 
     const oneWayKm = Math.round(rawOneWayKm);
     const roundTripKm = oneWayKm * 2;
-    const transportCents = Math.round(roundTripKm * 1.15 * 100);
+    const transportCents = Math.round(roundTripKm * 1.35 * 100);
     const result = {
       originLabel: "Jacareí-SP",
       destinationLabel: `${resolvedCity}-${inferredStateCode}`,
       oneWayKm,
       roundTripKm,
-      rateCentsPerKm: 115,
+      rateCentsPerKm: 135,
       transportCents,
       provider: "OpenAI",
       model,

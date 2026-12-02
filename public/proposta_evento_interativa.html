@@ -212,19 +212,6 @@
   .cap.selected{color:var(--blue)}
   .cap.selected b{background:var(--blue);box-shadow:0 0 0 5px rgba(22,140,242,.15)}
 
-  .feature-list{width:min(100%,920px);margin:20px auto 0;display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
-  .feature{
-    min-height:220px;border-radius:24px;display:grid;grid-template-rows:1fr auto;overflow:hidden;border:1px solid #e6edf5;
-    box-shadow:0 10px 30px rgba(27,53,94,.08);background:#fff;cursor:pointer;position:relative
-  }
-  .feature .ph{height:100%;min-height:150px;border-radius:0;border-left:0;border-top:0;border-right:0}
-  .feature strong{font-size:22px;color:var(--navy);padding:16px 18px 20px;text-align:center}
-  .check{
-    width:30px;height:30px;border-radius:50%;border:2px solid #cbd6e3;display:grid;place-items:center;color:white;font-weight:1000;
-    position:absolute;right:12px;top:12px;background:#fff;
-  }
-  .feature.selected .check{background:var(--navy);border-color:var(--navy)}
-
   .city-wrap{width:min(100%,820px);margin:0 auto}
   .city-art{height:clamp(230px,42vh,430px);border-radius:30px;margin:16px 0;display:grid;place-items:center;overflow:hidden;background:linear-gradient(145deg,#dff3ff,#bfe5ff)}
   .city-art svg{width:min(84%,560px);height:86%}
@@ -329,7 +316,6 @@
     .card-main{height:330px;border-radius:26px}
     .arrow{width:42px;height:42px}
     .arrow.left{left:4px}.arrow.right{right:4px}
-    .feature-list{grid-template-columns:1fr;gap:12px}
     .event-type-carousel{grid-template-columns:42px minmax(0,1fr) 42px;gap:4px;width:calc(100% + 20px);margin-left:-10px}
     .event-type-peek{height:clamp(235px,36vh,330px);border-radius:18px}
     .event-type-card .event-art{width:min(100%,clamp(235px,36vh,330px))}
@@ -349,9 +335,6 @@
     .step-stage-photo{height:auto;aspect-ratio:1 / 1;border-radius:22px;margin:8px auto 14px}
     .transport-inc{grid-template-columns:50px minmax(0,1fr);gap:10px}
     .transport-inc .transport-amount{grid-column:2;font-size:14px}
-    .feature{min-height:112px;grid-template-columns:120px 1fr;grid-template-rows:1fr}
-    .feature .ph{min-height:112px;border-bottom:0;border-right:2px dashed var(--placeholder-border)}
-    .feature strong{text-align:left;display:flex;align-items:center;padding-left:18px}
     .city-art{height:260px}
     .story-strip{grid-template-columns:72px 1fr 72px;gap:10px;width:calc(100% + 10px);margin-left:-5px}
     .story{min-height:330px;border-radius:20px}
@@ -405,7 +388,7 @@
       </div>
     </section>
 
-    <section class="screen" data-screen="2">
+    <section class="screen" data-screen="5">
       <div class="screen-inner">
         <header class="top">
           <div class="progress" data-progress></div>
@@ -429,28 +412,12 @@
           <div class="cap" data-cap="500" onclick="selectCap(500)"><b></b>500<br>pessoas</div>
           <div class="cap" data-cap="1000+" onclick="selectCap('1000+')"><b></b>1000+<br>pessoas</div>
         </div>
-        <button class="primary" onclick="go(3)">PRÓXIMO &nbsp;›</button>
+        <button class="primary" onclick="continueToEventType()">PRÓXIMO &nbsp;›</button>
+        <button class="back-button" onclick="go(4)">VOLTAR À DATA</button>
       </div>
     </section>
 
-    <section class="screen" data-screen="3">
-      <div class="screen-inner">
-        <header class="top">
-          <div class="progress" data-progress></div>
-          <div class="step-label"></div>
-          <h1>O que você quer no seu evento?</h1>
-          <p class="sub">Escolha os elementos que farão parte da sua experiência.</p>
-        </header>
-        <div class="feature-list">
-          <div class="feature selected" onclick="toggleFeature(this)"><div class="placeholder ph">SVG</div><strong>Músicas</strong><div class="check">✓</div></div>
-          <div class="feature selected" onclick="toggleFeature(this)"><div class="placeholder ph">SVG</div><strong>Histórias</strong><div class="check">✓</div></div>
-          <div class="feature selected" onclick="toggleFeature(this)"><div class="placeholder ph">SVG</div><strong>Ministração</strong><div class="check">✓</div></div>
-        </div>
-        <button class="primary" onclick="go(4)">PRÓXIMO &nbsp;›</button>
-      </div>
-    </section>
-
-    <section class="screen" data-screen="4">
+    <section class="screen" data-screen="2">
       <div class="screen-inner">
         <header class="top">
           <div class="progress" data-progress></div>
@@ -464,11 +431,11 @@
           <input id="city" class="input" placeholder="Ex.: Taubaté" autocomplete="address-level2" />
           <div class="route-status" id="cityStatus" role="status" aria-live="polite"></div>
         </div>
-        <button class="primary" onclick="continueToDate()">PRÓXIMO &nbsp;›</button>
+        <button class="primary" id="cityContinue" onclick="continueFromCity()">PRÓXIMO &nbsp;›</button>
       </div>
     </section>
 
-    <section class="screen" data-screen="5">
+    <section class="screen" data-screen="4">
       <div class="screen-inner">
         <header class="top">
           <div class="progress" data-progress></div>
@@ -482,12 +449,12 @@
           <input id="eventDate" class="input" type="date" />
           <div class="route-status" id="dateStatus" role="status" aria-live="polite"></div>
         </div>
-        <button class="primary" onclick="continueToTime()">PRÓXIMO &nbsp;›</button>
-        <button class="back-button" onclick="go(4)">VOLTAR À CIDADE</button>
+        <button class="primary" onclick="continueToCapacity()">PRÓXIMO &nbsp;›</button>
+        <button class="back-button" onclick="go(3)">VOLTAR AO HORÁRIO</button>
       </div>
     </section>
 
-    <section class="screen" data-screen="6">
+    <section class="screen" data-screen="3">
       <div class="screen-inner">
         <header class="top">
           <div class="progress" data-progress></div>
@@ -501,12 +468,12 @@
           <input id="eventTime" class="input" type="time" step="1800" />
           <div class="route-status" id="timeStatus" role="status" aria-live="polite"></div>
         </div>
-        <button class="primary" onclick="continueToEventType()">PRÓXIMO &nbsp;›</button>
-        <button class="back-button" onclick="go(5)">VOLTAR À DATA</button>
+        <button class="primary" onclick="continueToDate()">PRÓXIMO &nbsp;›</button>
+        <button class="back-button" onclick="go(2)">VOLTAR À CIDADE</button>
       </div>
     </section>
 
-    <section class="screen" data-screen="7">
+    <section class="screen" data-screen="6">
       <div class="screen-inner">
         <header class="top">
           <div class="progress" data-progress></div>
@@ -529,13 +496,14 @@
           </div>
           <div class="event-type-peek" id="eventTypePeekNext" aria-hidden="true"></div>
         </div>
+        <p class="route-status" id="eventTypeAvailabilityNotice" role="status" aria-live="polite"></p>
         <button class="primary" id="eventTypeNext" onclick="calculateTravel()">CONTINUAR PARA TRANSPORTE &nbsp;›</button>
         <div class="route-status" id="eventTypeStatus" role="status" aria-live="polite"></div>
-        <button class="back-button" onclick="go(6)">VOLTAR AO HORÁRIO</button>
+        <button class="back-button" onclick="go(5)">VOLTAR AO PÚBLICO</button>
       </div>
     </section>
 
-    <section class="screen" data-screen="8">
+    <section class="screen" data-screen="7">
       <div class="screen-inner">
         <header class="top">
           <div class="progress" data-progress></div>
@@ -554,12 +522,12 @@
             <div class="meal-summary" id="mealSummary"></div>
           </div>
         </div>
-        <button class="primary" onclick="go(9)">CONTINUAR &nbsp;›</button>
-        <button class="back-button" onclick="go(7)">VOLTAR AO TIPO DE EVENTO</button>
+        <button class="primary" onclick="go(8)">CONTINUAR &nbsp;›</button>
+        <button class="back-button" onclick="go(6)">VOLTAR AO TIPO DE EVENTO</button>
       </div>
     </section>
 
-    <section class="screen" data-screen="9">
+    <section class="screen" data-screen="8">
       <div class="screen-inner">
         <header class="top">
           <div class="progress" data-progress></div>
@@ -588,12 +556,12 @@
           </div>
         </div>
 
-        <button class="primary" onclick="go(10)">PRÓXIMO &nbsp;›</button>
-        <button class="back-button" onclick="go(8)">VOLTAR AO TRANSPORTE</button>
+        <button class="primary" onclick="go(9)">PRÓXIMO &nbsp;›</button>
+        <button class="back-button" onclick="go(7)">VOLTAR AO TRANSPORTE</button>
       </div>
     </section>
 
-    <section class="screen" data-screen="10">
+    <section class="screen" data-screen="9">
       <div class="screen-inner">
         <header class="top">
           <div class="progress" data-progress></div>
@@ -609,11 +577,11 @@
         </div>
         <div class="route-status" id="contactStatus" role="status" aria-live="polite"></div>
         <button class="primary" onclick="continueToAddress()">PRÓXIMO &nbsp;›</button>
-        <button class="back-button" onclick="go(9)">VOLTAR À HISTÓRIA</button>
+        <button class="back-button" onclick="go(8)">VOLTAR À HISTÓRIA</button>
       </div>
     </section>
 
-    <section class="screen" data-screen="11">
+    <section class="screen" data-screen="10">
       <div class="screen-inner">
         <header class="top">
           <div class="progress" data-progress></div>
@@ -629,11 +597,11 @@
         </div>
         <div class="route-status" id="addressStatus" role="status" aria-live="polite"></div>
         <button class="primary" onclick="continueToProposal()">PRÓXIMO &nbsp;›</button>
-        <button class="back-button" onclick="go(10)">VOLTAR AOS DADOS DO CONTRATANTE</button>
+        <button class="back-button" onclick="go(9)">VOLTAR AOS DADOS DO CONTRATANTE</button>
       </div>
     </section>
 
-    <section class="screen" data-screen="12">
+    <section class="screen" data-screen="11">
       <div class="screen-inner">
         <header class="top">
           <div class="progress" data-progress></div>
@@ -649,11 +617,11 @@
         </div>
         <div class="route-status" id="accountStatus" role="status" aria-live="polite"></div>
         <button class="primary" onclick="continueToProposal()">VER PROPOSTA &nbsp;›</button>
-        <button class="back-button" onclick="go(11)">VOLTAR AO ENDEREÇO</button>
+        <button class="back-button" onclick="go(10)">VOLTAR AO ENDEREÇO</button>
       </div>
     </section>
 
-    <section class="screen dark" data-screen="13">
+    <section class="screen dark" data-screen="12">
       <div class="screen-inner">
         <header class="top">
           <div class="progress" data-progress></div>
@@ -745,22 +713,22 @@
 
 <script>
   let current = 0;
-  const stageNames=['','Local do evento','Tamanho do público','O que vai ter','Cidade do evento','Dia do evento','Horário do evento','Tipo de evento','Transporte','História','Dados do contratante','Endereço do evento','Acesso ao painel','Proposta final'];
+  const stageNames=['','Local do evento','Cidade do evento','Horário do evento','Dia do evento','Tamanho do público','Tipo de evento','Transporte','História','Dados do contratante','Endereço do evento','Acesso ao painel','Proposta final'];
   function renderProgress(){
     document.querySelectorAll('[data-progress]').forEach((progress)=>{
       const stage=Number(progress.closest('[data-screen]').dataset.screen);
-      progress.innerHTML=Array.from({length:13},(_,index)=>`${index?'<span></span>':''}<i class="${index<stage?'on':''}"></i>`).join('');
+      progress.innerHTML=Array.from({length:12},(_,index)=>`${index?'<span></span>':''}<i class="${index<stage?'on':''}"></i>`).join('');
       const label=progress.parentElement.querySelector('.step-label');
-      if(label) label.textContent=`${stage} de 13 · ${stageNames[stage]}`;
+      if(label) label.textContent=`${stage} de 12 · ${stageNames[stage]}`;
     });
   }
   function go(index){
-    if(index!==7)stopEventPreview();
+    if(index!==6)stopEventPreview();
     document.querySelectorAll('.screen').forEach(s=>s.classList.remove('active'));
     document.querySelector('[data-screen="'+index+'"]').classList.add('active');
     current=index;
-    if(index===11) document.getElementById('eventCityReadonly').value=document.getElementById('city').value.trim();
-    if(index===13) renderProposal();
+    if(index===10) document.getElementById('eventCityReadonly').value=document.getElementById('city').value.trim();
+    if(index===12) renderProposal();
     window.scrollTo({top:0,behavior:'smooth'});
   }
 
@@ -867,7 +835,20 @@
     return Array.isArray(custom)&&custom.length?custom:eventDefaultSlides(event);
   }
   function eventCoverFor(event){return eventSlidesFor(event)[0]?.url||eventDefaultSlides(event)[0].url}
-  function eventAt(index){return eventTypes[(index+eventTypes.length)%eventTypes.length]}
+  function availableEventTypes(){
+    const roundTripKm=proposalRoundTripKm();
+    return Number.isFinite(roundTripKm)&&roundTripKm>300?eventTypes.filter((item)=>!['puppets','theater-music'].includes(item.id)):eventTypes;
+  }
+  function proposalRoundTripKm(){
+    const roundTripKm=Number(travelQuote?.roundTripKm);
+    if(Number.isFinite(roundTripKm))return roundTripKm;
+    const oneWayKm=Number(travelQuote?.oneWayKm);
+    return Number.isFinite(oneWayKm)?oneWayKm*2:Number.NaN;
+  }
+  function eventAt(index){
+    const available=availableEventTypes();
+    return available[(index+available.length)%available.length];
+  }
   function renderEventArtwork(event,interactive=false){
     const active=eventPreviewState?.eventId===event.id;
     const preparing=eventPreviewPendingId===event.id;
@@ -880,13 +861,19 @@
     return `<div class="event-art event-art-photo" role="img" aria-label="${event.name}"><img class="event-slide visible" data-slot="0" src="${imageA}" alt="${event.name}" loading="eager"><img class="event-slide" data-slot="1" src="${imageB}" alt="" aria-hidden="true" loading="eager">${button}</div>`;
   }
   function renderEventTypes(){
-    const index=Math.max(0,eventTypes.findIndex((item)=>item.id===selectedEventTypeId));
-    const event=eventTypes[index];
+    const available=availableEventTypes();
+    if(!available.some((item)=>item.id===selectedEventTypeId))selectedEventTypeId=available[0].id;
+    const index=Math.max(0,available.findIndex((item)=>item.id===selectedEventTypeId));
+    const event=available[index];
     const previous=eventAt(index-1);
     const next=eventAt(index+1);
     document.getElementById('eventTypeGrid').innerHTML=`<article class="event-type-card" data-event-type="${event.id}" data-event-name="${event.name}" data-price-cents="${event.priceCents}" data-duration="${event.duration}" data-team="${event.team}">${renderEventArtwork(event,true)}<div class="event-type-price"><strong>${formatEventTypePrice(event.priceCents)}</strong><span>Parcele em até 12x</span></div></article>`;
     document.getElementById('eventTypePrev').innerHTML=renderEventArtwork(previous);
     document.getElementById('eventTypePeekNext').innerHTML=renderEventArtwork(next);
+    const roundTripKm=proposalRoundTripKm();
+    document.getElementById('eventTypeAvailabilityNotice').textContent=Number.isFinite(roundTripKm)&&roundTripKm>300
+      ?'Econômico Simples e Econômico Plus estão disponíveis apenas para trajetos de até 300 km no total (ida e volta).'
+      :'';
   }
   function eventSlideEntryTimes(slides,duration){
     const total=slides.length;
@@ -1285,26 +1272,40 @@
   });
   function changeEventType(delta){
     stopEventPreview();
-    const index=eventTypes.findIndex((item)=>item.id===selectedEventTypeId);
+    const available=availableEventTypes();
+    const index=available.findIndex((item)=>item.id===selectedEventTypeId);
     selectedEventTypeId=eventAt(index+delta).id;
     renderEventTypes();
   }
-  function continueToDate(){
+  async function continueFromCity(){
     const city=document.getElementById('city').value.trim();
-    if(!isValidProposalCity(city)){document.getElementById('cityStatus').textContent='Informe o nome da cidade do evento.';return}
-    document.getElementById('cityStatus').textContent='';
-    prefetchTravelQuote();
-    go(5);
+    const status=document.getElementById('cityStatus');
+    const button=document.getElementById('cityContinue');
+    if(!isValidProposalCity(city)){status.textContent='Informe o nome da cidade do evento.';return}
+    status.textContent='Calculando a distância da rota…';
+    button.disabled=true;
+    try{
+      await requestTravelQuote(city);
+      status.textContent='';
+      go(3);
+    }catch(error){status.textContent=error.message||'Não foi possível calcular a distância agora. Confira a cidade e tente novamente.'}
+    finally{button.disabled=false}
   }
-  function continueToTime(){
-    if(!document.getElementById('eventDate').value){document.getElementById('dateStatus').textContent='Escolha o dia do evento para continuar.';return}
-    document.getElementById('dateStatus').textContent='';
-    go(6);
-  }
-  function continueToEventType(){
+  function continueToDate(){
     if(!document.getElementById('eventTime').value){document.getElementById('timeStatus').textContent='Informe o horário do evento para continuar.';return}
     document.getElementById('timeStatus').textContent='';
-    go(7);
+    go(4);
+  }
+  function continueToCapacity(){
+    if(!document.getElementById('eventDate').value){document.getElementById('dateStatus').textContent='Escolha o dia do evento para continuar.';return}
+    document.getElementById('dateStatus').textContent='';
+    go(5);
+  }
+  function continueToEventType(){
+    if(!document.getElementById('eventDate').value){document.getElementById('dateStatus').textContent='Escolha o dia do evento para continuar.';return}
+    document.getElementById('dateStatus').textContent='';
+    renderEventTypes();
+    go(6);
   }
   function continueToAddress(){
     const church=document.getElementById('churchName').value.trim();
@@ -1314,17 +1315,17 @@
     if(!church||!contractor||phone.length<8||phone.length>15){status.textContent='Informe o nome da igreja ou organização, o nome do contratante e um telefone válido.';return}
     document.getElementById('contractorPhone').value=phone;
     status.textContent='';
-    go(11);
+    go(10);
   }
   function continueToProposal(){
-    if(current===11){
+    if(current===10){
       const address=document.getElementById('eventAddress').value.trim();
       const cep=document.getElementById('eventCep').value.replace(/\D/g,'');
       const status=document.getElementById('addressStatus');
       if(!address||cep.length!==8){status.textContent='Informe o endereço completo e um CEP com 8 dígitos.';return}
       document.getElementById('eventCep').value=cep;
       status.textContent='';
-      go(12);
+      go(11);
       return;
     }
     const username=document.getElementById('siteUsername').value.trim();
@@ -1335,24 +1336,24 @@
     if(password.length<6){status.textContent='A senha precisa ter pelo menos 6 caracteres.';return}
     if(password!==confirmation){status.textContent='As senhas não conferem.';return}
     status.textContent='';
-    go(13);
+    go(12);
   }
   async function calculateTravel(){
     const city=document.getElementById('city').value.trim();
     const status=document.getElementById('eventTypeStatus');
     const button=document.getElementById('eventTypeNext');
-    if(!isValidProposalCity(city)){go(4);document.getElementById('cityStatus').textContent='Informe o nome da cidade do evento.';return}
+    if(!isValidProposalCity(city)){go(2);document.getElementById('cityStatus').textContent='Informe o nome da cidade do evento.';return}
     button.disabled=true;
     status.textContent='';
     try{
       await requestTravelQuote(city);
       renderTravelQuote();
-      go(8);
+      go(7);
     }catch(error){status.textContent=error.message||'Não foi possível calcular a distância agora. Tente novamente.'}
     finally{button.disabled=false}
   }
   function renderTravelQuote(){
-    if(!travelQuote)return;
+    if(!travelQuote||!document.getElementById('eventDate').value||!document.getElementById('eventTime').value)return;
     const oneWay=Number(travelQuote.oneWayKm)||0;
     const roundTrip=Number(travelQuote.roundTripKm)||oneWay*2;
     const destination=travelQuote.destinationLabel||document.getElementById('city').value.trim();
@@ -1433,7 +1434,7 @@
     const mealAmounts=getMealAmounts(plan);
     currentProposalTotalCents=event.priceCents+(Number(travelQuote?.transportCents)||0)+mealAmounts.totalCents;
     renderCostCards(plan,mealAmounts);
-    if(current===13)updateInstallmentDisplay();
+    if(current===12)updateInstallmentDisplay();
     return mealAmounts;
   }
   function buildTravelPlan(oneWayKm){
@@ -1644,8 +1645,8 @@
     const action=document.getElementById('reserveFeedbackPrimary').dataset.action;
     document.getElementById('reserveFeedbackModal').hidden=true;
     if(action==='close')return;
-    if(action==='change-login'){go(12);return}
-    if(action==='city'){go(4);document.getElementById('city').focus();return}
+    if(action==='change-login'){go(11);return}
+    if(action==='city'){go(2);document.getElementById('city').focus();return}
     if(action==='login'){window.location.assign(`/auth.html?next=${encodeURIComponent('/painel-do-evento.html')}`);return}
     if(action==='open-panel'){window.location.assign('/painel-do-evento.html');return}
     reserveEvent();
@@ -1729,7 +1730,6 @@
         whatsapp:phone,
         localEvento:selectedVenue,
         publicoEstimado:selectedCapacity,
-        elementosEvento:Array.from(document.querySelectorAll('.feature.selected strong')).map((node)=>node.textContent.trim()).join(', '),
         historia:storyToTerm[storyName]||'Fábrica de heróis',
         dia:String(Number(day)),mes:['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'][Number(month)-1],ano:year,
         horario:`${hour12}h${minute}${period}`,pais:'Brasil',
@@ -1811,11 +1811,6 @@
   }
   function prevCap(){capIndex=(capIndex-1+capacities.length)%capacities.length;selectCap(capacities[capIndex])}
   function nextCap(){capIndex=(capIndex+1)%capacities.length;selectCap(capacities[capIndex])}
-
-  function toggleFeature(el){
-    el.classList.toggle('selected');
-    el.querySelector('.check').textContent=el.classList.contains('selected')?'✓':'';
-  }
 
   const stories=['Samuel','Fábrica de Heróis','História de Davi'];
   let storyIndex=1;

@@ -164,7 +164,6 @@ function renderOverview({ term, workflow }) {
     detailRow("local-two", answers.endereco, "Endereço do evento"),
     detailRow("local-two", answers.cep, "CEP"),
     detailRow("brazil", "Brasil", "País"),
-    detailRow("event-story", answers.elementosEvento, "Elementos escolhidos"),
     detailRow("event-money", basePrice, "Valor base"),
     detailRow("/midia/icons/viagem/carro.svg", transport, "Transporte"),
     detailRow("event-money", answers.finalPrice || (answers.finalPriceCents ? money(answers.finalPriceCents) : ""), "Valor total antes do parcelamento"),
