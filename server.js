@@ -53,7 +53,7 @@ import { buildSubscriptionPlans, findSubscriptionPlanById } from "./src/plans.js
 import { createScheduleEntry, deleteScheduleEntry, ensureSiteConfigSchema, getAlbumZipLinks, getScheduleEntries, getSiteContentSettings, getSitePricingSettings, linkScheduleEntryToTermUser, saveAlbumZipLink, saveSiteContentSettings, saveSitePricingSettings, updateScheduleEntry } from "./src/site-config.js";
 import { buildStoreProducts, findStoreProductById, formatPriceFromCents, slugifyAlbumName } from "./src/store.js";
 import { claimAllTerm, createAllTermEntry, deleteAllTerms, deleteTermById, ensureAllTermsSchema, getAllTermById, getLatestTermByUserId, getTermByEventPageSlug, getTermQuestionOrder, listAllTermDates, listAllTermsByDate } from "./src/all-terms.js";
-import { updateLatestTermCouponByUserId } from "./src/all-terms.js";
+import { updateLatestTermCouponByUserId, updateLatestTermTaxDocument } from "./src/all-terms.js";
 import { archiveAdminEventFlow, createEventCoupon, deleteEventCoupon, ensureEventFlowSchema, getEventPresentations, listAdminEventFlow, listEventCoupons, markContractorPanelReached, markEventTermSubmitted, normalizeEventPageSlug, recordProposalActivity, recordProposalVisit, resolveEventPage, resolveEventPricing, updateEventCoupon } from "./src/event-flow.js";
 import { confirmEventLodging, confirmEventPayment, createEventExpenseNote, ensureEventContractingSchema, getEventContractTeamPhoto, getEventContractVenuePhoto, getEventContractWorkflow, getEventExpenseNoteFile, getEventPromoVideoFile, listUnreadEventUserIds, markEventUpdatesViewed, reportEventPayment, saveEventContractTeamMembers, saveEventContractTeamPhoto, saveEventContractVenuePhoto, saveEventLodging, saveEventPromoVideo } from "./src/event-contracting.js";
 import { buildEventPromoNarration, composeEventPromoVideo, synthesizeEventPromoNarration } from "./src/event-promo-video.js";
@@ -12176,6 +12176,57 @@ async function handleAdminEvents(request, response) {
   }
 }
 
+async function handleAdminEventManagementList(request, response) {
+  const admin = await requireAdmin(request, response);
+  if (!admin) return;
+  try {
+    await ensureAllTermsSchema();
+    await ensureEventContractingSchema();
+    const [termResult, updatesResult] = await Promise.all([
+      query(`
+        select t.id, t.user_id, t.answers, t.event_date, t.event_time, t.created_at, t.is_draft,
+               u.name as account_name, u.username
+          from "all-terms" t
+          left join users u on u.id = t.user_id
+         order by t.created_at desc
+      `),
+      query(`select term_id, kind, payload, created_at from event_admin_updates order by created_at desc`)
+    ]);
+    const updatesByTerm = new Map();
+    for (const row of updatesResult.rows) {
+      const key = String(row.term_id);
+      if (!updatesByTerm.has(key)) updatesByTerm.set(key, []);
+      if (updatesByTerm.get(key).length < 30) {
+        updatesByTerm.get(key).push({ kind: row.kind, payload: row.payload || {}, createdAt: row.created_at });
+      }
+    }
+    const registrations = await Promise.all(termResult.rows.map(async (row) => {
+      const term = {
+        id: row.id,
+        userId: row.user_id || null,
+        answers: row.answers || {},
+        eventDate: row.event_date,
+        eventTime: row.event_time,
+        createdAt: row.created_at,
+        isDraft: Boolean(row.is_draft)
+      };
+      const [workflow, updates] = await Promise.all([
+        getEventContractWorkflow(term, { includeDraftPayments: true }),
+        Promise.resolve(updatesByTerm.get(String(row.id)) || [])
+      ]);
+      return {
+        term,
+        account: row.user_id ? { id: row.user_id, name: row.account_name || "", username: row.username || "" } : null,
+        workflow,
+        updates
+      };
+    }));
+    sendJson(response, 200, { ok: true, registrations });
+  } catch (error) {
+    sendJson(response, 500, { error: error instanceof Error ? error.message : "Nao foi possivel carregar a gestao de eventos." });
+  }
+}
+
 async function handleAdminEventCouponCreate(request, response) {
   const admin = await requireAdmin(request, response);
   if (!admin) return;
@@ -12244,11 +12295,52 @@ async function handleContractorPaymentReport(request, response, paymentId) {
   if (!user) return;
   try {
     const body = await readJsonBody(request);
+    const term = await getLatestTermByUserId(user.id);
+    if (!term) throw new Error("Nao encontramos a proposta do seu evento.");
+    const currentType = String(term.answers?.taxDocumentType || "").toUpperCase();
+    const currentDocument = String(term.answers?.taxDocument || "").replace(/\D/g, "");
+    const workflow = await getEventContractWorkflow(term, { includeDraftPayments: true });
+    const hadPriorPayment = Boolean(workflow?.payments?.some((item) => Number(item.paidCents || 0) > 0 || item.userReportedAt));
+    if (!currentDocument && !hadPriorPayment) {
+      const documentType = String(body?.taxDocumentType || "").toUpperCase();
+      const documentNumber = String(body?.taxDocument || "").replace(/\D/g, "");
+      if (!isValidBrazilianTaxDocument(documentType, documentNumber)) {
+        sendJson(response, 400, { error: "Antes do primeiro pagamento, informe um CNPJ válido ou escolha a opção de CPF." });
+        return;
+      }
+      await updateLatestTermTaxDocument(user.id, documentType, documentNumber);
+    } else if (currentDocument && !isValidBrazilianTaxDocument(currentType, currentDocument)) {
+      throw new Error("O documento fiscal salvo precisa ser corrigido antes do pagamento.");
+    }
     const payment = await reportEventPayment(user.id, paymentId, body?.amountCents);
     sendJson(response, 200, { ok: true, payment });
   } catch (error) {
     sendJson(response, 400, { error: error instanceof Error ? error.message : "Nao foi possivel informar o pagamento." });
   }
+}
+
+function isValidBrazilianTaxDocument(type, value) {
+  const digits = String(value || "").replace(/\D/g, "");
+  if (type === "CPF") {
+    if (digits.length !== 11 || /^(\d)\1+$/.test(digits)) return false;
+    const check = (length) => {
+      const sum = digits.slice(0, length).split("").reduce((total, digit, index) => total + Number(digit) * (length + 1 - index), 0);
+      const remainder = (sum * 10) % 11;
+      return remainder === 10 ? 0 : remainder;
+    };
+    return check(9) === Number(digits[9]) && check(10) === Number(digits[10]);
+  }
+  if (type === "CNPJ") {
+    if (digits.length !== 14 || /^(\d)\1+$/.test(digits)) return false;
+    const check = (length) => {
+      const weights = length === 12 ? [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2] : [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
+      const sum = digits.slice(0, length).split("").reduce((total, digit, index) => total + Number(digit) * weights[index], 0);
+      const remainder = sum % 11;
+      return remainder < 2 ? 0 : 11 - remainder;
+    };
+    return check(12) === Number(digits[12]) && check(13) === Number(digits[13]);
+  }
+  return false;
 }
 
 async function handleContractorVenuePhotoUpload(request, response, slot) {
@@ -18765,6 +18857,11 @@ const server = http.createServer(async (request, response) => {
   if (request.method === "PUT" && pathname.match(/^\/api\/admin\/eventos\/users\/[^/]+\/expense-notes$/)) {
     const userId = decodeURIComponent(pathname.replace(/^\/api\/admin\/eventos\/users\/([^/]+)\/expense-notes$/, "$1"));
     await handleAdminEventExpenseNoteCreate(request, response, userId);
+    return;
+  }
+
+  if (request.method === "GET" && pathname === "/api/admin/gestaoeventos") {
+    await handleAdminEventManagementList(request, response);
     return;
   }
 

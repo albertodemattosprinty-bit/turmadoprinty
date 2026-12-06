@@ -97,10 +97,11 @@
   .route-distance{font-size:clamp(34px,4.5vw,50px);font-weight:1000;color:var(--blue);margin:16px 0 0}
   .route-roundtrip{margin:0;color:#e88922;font-size:16px;font-weight:900}
   .cost-breakdown{display:flex;flex-wrap:wrap;justify-content:center;gap:18px;margin:22px auto 0}
-  .cost-card{display:flex;flex:0 1 180px;min-width:145px;flex-direction:column;align-items:center;gap:8px;padding:14px 12px;border:1px solid #e1eaf4;border-radius:18px;background:#fff;color:var(--navy);text-align:center}
-  .cost-card img{display:block;width:68px;height:68px;object-fit:contain}
-  .cost-card strong{font-size:15px;font-weight:900}
-  .cost-card b{font-size:19px;font-weight:950;color:#2259a3}
+  .cost-breakdown{flex-wrap:nowrap;gap:12px;overflow-x:auto;scrollbar-width:thin}
+  .cost-card{display:flex;flex:1 0 0;min-width:0;flex-direction:column;align-items:center;gap:8px;padding:12px 8px;border:1px solid #e1eaf4;border-radius:18px;background:#fff;color:var(--navy);text-align:center}
+  .cost-card img{display:block;width:clamp(38px,6vw,58px);height:clamp(38px,6vw,58px);object-fit:contain}
+  .cost-card strong{font-size:clamp(11px,1.4vw,14px);font-weight:900}
+  .cost-card b{font-size:clamp(13px,1.8vw,17px);font-weight:950;color:#2259a3;white-space:nowrap}
   .dark .cost-card{border-color:rgba(255,255,255,.2);background:rgba(255,255,255,.06);color:#fff}
   .dark .cost-card b{color:var(--gold)}
   .travel-summary{margin:22px auto 0;text-align:left;border-top:1px solid #dce8f4;padding-top:20px}
@@ -257,6 +258,13 @@
   .inc b{display:block;font-size:17px;color:#fff}.inc p{margin:3px 0 0;font-size:12px;color:#fff}
   .gold-btn{width:100%;border:0;background:linear-gradient(180deg,#ffd75e,#f6aa13);color:#2c1b05;padding:18px 16px;border-radius:16px;font-weight:1000;font-size:15px;cursor:pointer;margin-top:4px}
   .gold-btn:disabled{opacity:.65;cursor:wait}
+  .coupon-toggle{width:100%;padding:11px 14px;border:1px solid rgba(255,255,255,.3);border-radius:12px;background:rgba(255,255,255,.05);color:#fff;font:inherit;font-size:13px;font-weight:850;cursor:pointer}
+  .coupon-entry{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:9px;margin-top:4px}
+  .coupon-entry[hidden]{display:none}
+  .coupon-entry input{min-width:0;padding:12px;border:1px solid #d7e0ec;border-radius:11px;background:#fff;color:#1a2d4d;font:inherit;text-transform:uppercase}
+  .coupon-entry button{padding:0 16px;border:0;border-radius:11px;background:#fff;color:#243b61;font:inherit;font-size:12px;font-weight:900;cursor:pointer}
+  .coupon-feedback,.coupon-applied{margin:0;color:#fff;font-size:12px;font-weight:800;text-align:center}
+  .coupon-applied{color:#b9f2c9}
   .secondary-row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
   .secondary{border:1px solid rgba(255,255,255,.25);color:#fff;background:rgba(255,255,255,.03);border-radius:14px;padding:13px 8px;font-size:11px;font-weight:800}
   .feedback-backdrop{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;padding:18px;background:rgba(12,20,37,.72);backdrop-filter:blur(5px)}
@@ -645,6 +653,10 @@
           </div>
           <div class="cost-breakdown" id="proposalCostCards"></div>
           <button class="gold-btn" onclick="reserveEvent()">▣ &nbsp; QUERO RESERVAR UMA DATA</button>
+          <button class="coupon-toggle" id="eventCouponToggle" type="button" onclick="toggleEventCoupon()">Tenho um cupom de desconto</button>
+          <div class="coupon-entry" id="eventCouponPanel" hidden><input id="eventCouponInput" type="text" autocomplete="off" placeholder="Digite seu cupom" aria-label="Cupom de desconto"><button type="button" onclick="applyEventCoupon()">Aplicar cupom</button></div>
+          <p class="coupon-feedback" id="eventCouponFeedback" role="status" aria-live="polite"></p>
+          <p class="coupon-applied" id="eventCouponApplied" hidden></p>
           <div class="route-status" id="reserveStatus" role="status" aria-live="polite"></div>
           <div class="secondary-row"><button class="secondary">Falar com a equipe</button><button class="secondary">Ver datas disponíveis</button></div>
         </div>
@@ -799,17 +811,64 @@
   document.getElementById('city').addEventListener('blur',prefetchTravelQuote);
   let selectedInstallments=12;
   let currentProposalTotalCents=0;
+  let appliedCouponCode='';
+  let installmentsBeforeCoupon=12;
   const teamIcon='<svg viewBox="0 0 44 24" aria-hidden="true"><circle cx="14" cy="7" r="5" fill="currentColor"/><path d="M4 22v-3a10 10 0 0 1 20 0v3z" fill="currentColor"/><circle cx="32" cy="8" r="4" fill="currentColor" opacity=".72"/><path d="M25 22v-3a8 8 0 0 1 15 0v3z" fill="currentColor" opacity=".72"/></svg>';
   function formatMoney(cents){return new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(cents/100)}
   function formatEventTypePrice(cents){return new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL',maximumFractionDigits:0}).format(cents/100)}
   function updateInstallmentDisplay(){
     const slider=document.getElementById('installmentSlider');
+    if(appliedCouponCode==='ABRACEOSASCO'){
+      selectedInstallments=8;
+      slider.value='8';
+      slider.disabled=true;
+      document.getElementById('installmentCountLabel').textContent='8x';
+      document.getElementById('installmentValue').textContent=`8x de ${formatMoney(49700)}`;
+      document.getElementById('totalPrice').textContent=formatMoney(397600);
+      return;
+    }
+    slider.disabled=false;
     selectedInstallments=Math.max(1,Math.min(12,Number(slider.value)||12));
     const interestRate=selectedInstallments===1?0:0.02+((selectedInstallments-2)/10)*0.22;
     const financedTotalCents=Math.round(currentProposalTotalCents*(1+interestRate));
     document.getElementById('installmentCountLabel').textContent=`${selectedInstallments}x`;
     document.getElementById('installmentValue').textContent=`${selectedInstallments}x de ${formatMoney(Math.round(financedTotalCents/selectedInstallments))}`;
     document.getElementById('totalPrice').textContent=formatMoney(financedTotalCents);
+  }
+  function toggleEventCoupon(){
+    const panel=document.getElementById('eventCouponPanel');
+    const toggle=document.getElementById('eventCouponToggle');
+    if(appliedCouponCode){
+      appliedCouponCode='';
+      document.getElementById('eventCouponApplied').hidden=true;
+      document.getElementById('eventCouponFeedback').textContent='';
+      document.getElementById('eventCouponInput').value='';
+      toggle.textContent='Tenho um cupom de desconto';
+      panel.hidden=true;
+      document.getElementById('installmentSlider').value=String(installmentsBeforeCoupon);
+      updateInstallmentDisplay();
+      return;
+    }
+    panel.hidden=!panel.hidden;
+    toggle.textContent=panel.hidden?'Tenho um cupom de desconto':'Fechar campo do cupom';
+    if(!panel.hidden)document.getElementById('eventCouponInput').focus();
+  }
+  function applyEventCoupon(){
+    const input=document.getElementById('eventCouponInput');
+    const code=input.value.trim().toUpperCase();
+    const feedback=document.getElementById('eventCouponFeedback');
+    if(code!=='ABRACEOSASCO'){
+      feedback.textContent='Esse cupom não foi encontrado. Confira o código e tente novamente.';
+      return;
+    }
+    installmentsBeforeCoupon=Math.max(1,Math.min(12,Number(document.getElementById('installmentSlider').value)||12));
+    appliedCouponCode=code;
+    feedback.textContent='';
+    document.getElementById('eventCouponPanel').hidden=true;
+    document.getElementById('eventCouponApplied').textContent='Cupom ABRACEOSASCO aplicado · 8 parcelas de R$ 497,00';
+    document.getElementById('eventCouponApplied').hidden=false;
+    document.getElementById('eventCouponToggle').textContent='Remover cupom de desconto';
+    updateInstallmentDisplay();
   }
   const eventTypeAudio={
     puppets:'/midia/tipos-evento/audio/modelo1.mp3?v=2',
@@ -1717,7 +1776,7 @@
       const storyName=document.getElementById('storyMainName').textContent.trim();
       const selectedVenue=document.getElementById('venueName').textContent.trim();
       const selectedCapacity=document.getElementById('capacityText').textContent.trim().replace(/\s+pessoas$/i,'');
-      const selectedInstallmentCount=Math.max(1,Math.min(12,Number(document.getElementById('installmentSlider').value)||12));
+      const selectedInstallmentCount=appliedCouponCode==='ABRACEOSASCO'?8:Math.max(1,Math.min(12,Number(document.getElementById('installmentSlider').value)||12));
       if(!event.id||!event.name||!Number.isFinite(event.priceCents))throw makeReserveError('Não consegui identificar o tipo de evento selecionado. Volte e escolha uma opção.','EVENT_TYPE_DATA_INVALID','stage=event-type');
       const transportCents=Math.max(0,Number(travelQuote.transportCents)||0);
       const travelPlan=buildTravelPlan(Number(travelQuote.oneWayKm)||0);
@@ -1729,7 +1788,7 @@
       ].join('\n');
       const interestRate=selectedInstallmentCount===1?0:0.02+((selectedInstallmentCount-2)/10)*0.22;
       const proposalTotalCents=event.priceCents+transportCents+mealAmounts.totalCents;
-      const financedTotalCents=Math.round(proposalTotalCents*(1+interestRate));
+      const financedTotalCents=appliedCouponCode==='ABRACEOSASCO'?397600:Math.round(proposalTotalCents*(1+interestRate));
       const prefill={
         igreja:church,
         contratante:contractor,
@@ -1740,10 +1799,10 @@
         dia:String(Number(day)),mes:['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'][Number(month)-1],ano:year,
         horario:`${hour12}h${minute}${period}`,pais:'Brasil',
         endereco:address,cidade:eventCityName,cep,
-        presentationKey:eventToPresentation[event.id]||'teatro-fantoches',eventCount:'1',couponCode:'',
+        presentationKey:eventToPresentation[event.id]||'teatro-fantoches',eventCount:'1',couponCode:appliedCouponCode,
         proposalInstallments:String(selectedInstallmentCount),
         proposalFinancedTotalCents:String(financedTotalCents),
-        proposalInstallmentCents:String(Math.round(financedTotalCents/selectedInstallmentCount)),
+        proposalInstallmentCents:appliedCouponCode==='ABRACEOSASCO'?'49700':String(Math.round(financedTotalCents/selectedInstallmentCount)),
         mealAmountCents:String(mealAmounts.totalCents),mealSelectionDescription:formatMealSelectionDescription(travelPlan,mealAmounts),lodgingRequired:travelPlan.lodging?'Sim':'Nao',
         transportAmountCents:String(transportCents),transportTripType:'ROUND_TRIP',transportCityA:'Jacareí-SP',transportCityB:travelQuote.destinationLabel||eventCityName,transportDescription:travelSummary,
         freeTransport:false,freeLodging:false

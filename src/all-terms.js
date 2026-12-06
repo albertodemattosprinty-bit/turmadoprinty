@@ -180,10 +180,11 @@ function sanitizeAcceptedTerms(input) {
 }
 
 async function buildCommercialAnswers(rawAnswers) {
+  const fixedCoupon = String(rawAnswers?.couponCode || "").trim().toUpperCase() === "ABRACEOSASCO";
   const pricing = await resolveEventPricing({
     presentationKey: rawAnswers?.presentationKey,
     eventCount: rawAnswers?.eventCount,
-    couponCode: rawAnswers?.couponCode
+    couponCode: fixedCoupon ? "" : rawAnswers?.couponCode
   });
   if (!pricing.couponCode && rawAnswers?.transportAmountCents !== undefined) {
     const transportAmountCents = Math.max(0, Math.trunc(Number(rawAnswers.transportAmountCents) || 0));
@@ -199,6 +200,11 @@ async function buildCommercialAnswers(rawAnswers) {
   }
   pricing.mealAmountCents = Math.max(0, Math.trunc(Number(rawAnswers?.mealAmountCents) || 0));
   pricing.finalPriceCents = Math.max(0, Number(pricing.finalPriceCents || 0) + pricing.mealAmountCents);
+  if (fixedCoupon) {
+    pricing.couponCode = "ABRACEOSASCO";
+    pricing.couponDiscountCents = Math.max(0, pricing.finalPriceCents - 345139);
+    pricing.finalPriceCents = 345139;
+  }
   return {
     pricing,
     values: {
@@ -241,6 +247,11 @@ export async function createAllTermEntry(rawAnswers, userId = null, rawAcceptedT
   answers.elementosEvento = String(rawAnswers?.elementosEvento || "").trim();
   answers.couponDiscountCents = String(commercial.pricing.couponDiscountCents);
   answers.finalPriceCents = String(commercial.pricing.finalPriceCents);
+  if (commercial.pricing.couponCode === "ABRACEOSASCO") {
+    answers.proposalInstallments = "8";
+    answers.proposalFinancedTotalCents = "397600";
+    answers.proposalInstallmentCents = "49700";
+  }
   const firstPaymentDue = String(rawAnswers?.pagamentoVencimentoIso || "").trim().slice(0, 10);
   if (/^\d{4}-\d{2}-\d{2}$/.test(firstPaymentDue)) {
     answers.pagamentoVencimentoIso = firstPaymentDue;
@@ -375,6 +386,24 @@ export async function getLatestTermByUserId(userId) {
     createdAt: row.created_at,
     isDraft: Boolean(row.is_draft)
   };
+}
+
+export async function updateLatestTermTaxDocument(userId, documentType, documentNumber) {
+  if (!userId) throw new Error("Conta do contratante nao encontrada.");
+  await ensureAllTermsSchema();
+  const result = await query(
+    `
+      update "all-terms" t
+         set answers = coalesce(t.answers, '{}'::jsonb) || jsonb_build_object('taxDocumentType', $2::text, 'taxDocument', $3::text)
+       where t.id = (
+         select id from "all-terms" where user_id = $1 order by created_at desc limit 1
+       )
+       returning id
+    `,
+    [userId, documentType, documentNumber]
+  );
+  if (!result.rowCount) throw new Error("Nao encontramos a proposta do contratante para guardar o documento.");
+  return result.rows[0].id;
 }
 
 export async function getTermByEventPageSlug(slug, { userId = null } = {}) {

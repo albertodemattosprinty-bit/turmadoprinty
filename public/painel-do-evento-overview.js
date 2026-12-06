@@ -20,6 +20,7 @@ const detailIcon = (name) => name.startsWith("/") ? name : icon(name);
 const money = (cents) => new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format((Number(cents) || 0) / 100);
 const auth = () => ({ Authorization: `Bearer ${localStorage.getItem(TOKEN_KEY) || ""}` });
 let activePayment = null;
+let taxDocumentType = "CNPJ";
 let photoContext = null;
 let activePhotoIndex = 0;
 let photoPreviewObjectUrl = "";
@@ -224,7 +225,7 @@ function ensurePaymentDialog() {
   dialog.id = "eventPaymentDialog";
   dialog.className = "event-payment-dialog";
   dialog.hidden = true;
-  dialog.innerHTML = `<div class="event-payment-dialog__card" role="dialog" aria-modal="true" aria-labelledby="eventPaymentTitle"><header class="event-payment-dialog__header"><h2 id="eventPaymentTitle">Pagamentos do evento</h2><button class="event-payment-dialog__x" type="button" data-payment-close aria-label="Fechar">×</button></header><div id="eventPaymentList"></div><form id="eventPaymentForm" hidden><p id="eventPaymentSummary"></p><div class="event-payment-full-amount"><span>Valor integral restante da parcela</span><strong id="eventPaymentAmountDisplay"></strong></div><p id="eventPaymentFeedback" class="event-payment-dialog__feedback" role="status" aria-live="polite"></p><div class="event-payment-dialog__actions"><button class="event-payment-dialog__back" type="button" data-payment-back>Voltar às parcelas</button><button class="event-payment-dialog__submit" type="submit" id="eventPaymentSubmit">Confirmar pagamento integral</button></div></form></div>`;
+  dialog.innerHTML = `<div class="event-payment-dialog__card" role="dialog" aria-modal="true" aria-labelledby="eventPaymentTitle"><header class="event-payment-dialog__header"><h2 id="eventPaymentTitle">Pagamentos do evento</h2><button class="event-payment-dialog__x" type="button" data-payment-close aria-label="Fechar">×</button></header><div id="eventPaymentList"></div><form id="eventPaymentForm" hidden><p id="eventPaymentSummary"></p><div class="event-payment-full-amount"><span>Valor integral restante da parcela</span><strong id="eventPaymentAmountDisplay"></strong></div><fieldset id="eventTaxDocumentFields" class="event-tax-document"><label id="eventTaxDocumentLabel" for="eventTaxDocumentInput">CNPJ para o pagamento</label><input id="eventTaxDocumentInput" name="taxDocument" inputmode="numeric" autocomplete="off" placeholder="00.000.000/0000-00" maxlength="18" required><button id="eventTaxDocumentToggle" type="button">Prefiro fazer com CPF</button><small>Precisamos dessa informação antes do primeiro pagamento.</small></fieldset><p id="eventPaymentFeedback" class="event-payment-dialog__feedback" role="status" aria-live="polite"></p><div class="event-payment-dialog__actions"><button class="event-payment-dialog__back" type="button" data-payment-back>Voltar às parcelas</button><button class="event-payment-dialog__submit" type="submit" id="eventPaymentSubmit">Confirmar pagamento integral</button></div></form></div>`;
   dialog.addEventListener("click", (event) => {
     if (event.target === dialog || event.target.closest("[data-payment-close]")) dialog.hidden = true;
     if (event.target.closest("[data-payment-back]")) {
@@ -234,6 +235,16 @@ function ensurePaymentDialog() {
     }
     const paymentButton = event.target.closest("[data-pay-id]");
     if (paymentButton) openPayment(paymentButton.dataset.payId);
+  });
+  dialog.querySelector("#eventTaxDocumentToggle").addEventListener("click", () => {
+    taxDocumentType = taxDocumentType === "CNPJ" ? "CPF" : "CNPJ";
+    const input = dialog.querySelector("#eventTaxDocumentInput");
+    dialog.querySelector("#eventTaxDocumentLabel").textContent = `${taxDocumentType} para o pagamento`;
+    input.placeholder = taxDocumentType === "CPF" ? "000.000.000-00" : "00.000.000/0000-00";
+    input.maxLength = taxDocumentType === "CPF" ? 14 : 18;
+    dialog.querySelector("#eventTaxDocumentToggle").textContent = taxDocumentType === "CPF" ? "Prefiro fazer com CNPJ" : "Prefiro fazer com CPF";
+    input.value = "";
+    input.focus();
   });
   dialog.querySelector("#eventPaymentForm").addEventListener("submit", (event) => { event.preventDefault(); void submitPayment(); });
   document.body.appendChild(dialog);
@@ -261,6 +272,19 @@ function openPayment(paymentId) {
   const payment = event?.workflow?.payments?.find((item) => String(item.id) === String(paymentId));
   if (!payment) return;
   activePayment = payment;
+  const answers = event?.term?.answers || {};
+  const taxDocumentSaved = String(answers.taxDocument || "").replace(/\D/g, "").length > 0;
+  const hadPriorPayment = (event?.workflow?.payments || []).some((item) => Number(item.paidCents || 0) > 0 || item.userReportedAt);
+  const taxDocumentRequired = !taxDocumentSaved && !hadPriorPayment;
+  const taxFields = document.getElementById("eventTaxDocumentFields");
+  taxFields.hidden = !taxDocumentRequired;
+  taxFields.querySelector("input").required = taxDocumentRequired;
+  taxDocumentType = "CNPJ";
+  taxFields.querySelector("input").value = "";
+  taxFields.querySelector("input").placeholder = "00.000.000/0000-00";
+  taxFields.querySelector("input").maxLength = 18;
+  document.getElementById("eventTaxDocumentLabel").textContent = "CNPJ para o pagamento";
+  document.getElementById("eventTaxDocumentToggle").textContent = "Prefiro fazer com CPF";
   document.getElementById("eventPaymentSummary").textContent = `${payment.order}ª parcela · saldo de ${payment.remaining}`;
   document.getElementById("eventPaymentAmountDisplay").textContent = money(payment.remainingCents);
   document.getElementById("eventPaymentFeedback").textContent = "";
@@ -584,12 +608,17 @@ async function submitPayment() {
   const feedback = document.getElementById("eventPaymentFeedback");
   const amountCents = Number(activePayment.remainingCents || 0);
   if (amountCents < 1) { feedback.textContent = "Esta parcela já foi paga."; return; }
+  const answers = window.currentContractorEventContext?.term?.answers || {};
+  const hasTaxDocument = String(answers.taxDocument || "").replace(/\D/g, "").length > 0;
+  const hadPriorPayment = (window.currentContractorEventContext?.workflow?.payments || []).some((item) => Number(item.paidCents || 0) > 0 || item.userReportedAt);
+  const taxDocument = document.getElementById("eventTaxDocumentInput").value.replace(/\D/g, "");
+  if (!hasTaxDocument && !hadPriorPayment && !taxDocument) { feedback.textContent = `Informe seu ${taxDocumentType} antes do primeiro pagamento.`; return; }
   const button = document.getElementById("eventPaymentSubmit");
   button.disabled = true;
   feedback.textContent = "Registrando pagamento…";
   try {
     const response = await fetch(`/api/contractor-panel/payments/${encodeURIComponent(activePayment.id)}/report`, {
-      method: "POST", headers: { ...auth(), "Content-Type": "application/json" }, body: JSON.stringify({ amountCents })
+      method: "POST", headers: { ...auth(), "Content-Type": "application/json" }, body: JSON.stringify({ amountCents, taxDocumentType, taxDocument })
     });
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(payload.error || "Não foi possível registrar o pagamento.");
