@@ -227,13 +227,13 @@
   .story-wrap{width:min(100%,1000px);margin:16px auto 0;position:relative}
   .story-strip{display:grid;grid-template-columns:minmax(100px,.42fr) minmax(280px,1fr) minmax(100px,.42fr);gap:18px;align-items:stretch}
   .story{
-    border-radius:24px;overflow:hidden;position:relative;min-height:clamp(300px,48vh,490px);
+    border-radius:24px;overflow:hidden;position:relative;min-height:clamp(220px,34vh,340px);display:grid;place-items:center;
     background:#fff;border:1px solid #e0e9f3;box-shadow:0 12px 28px rgba(17,36,90,.09);cursor:pointer;
     transition:.25s ease;
   }
   .story.side{opacity:.42;transform:scale(.92)}
-  .story .ph{height:calc(100% - 72px);border-radius:0;border:0;border-bottom:2px dashed var(--placeholder-border)}
-  .story-name{height:72px;padding:16px 10px;text-align:center;font-size:clamp(14px,1.5vw,20px);line-height:1.15;font-weight:950;color:var(--navy);display:grid;place-items:center}
+  .story-name{min-height:120px;padding:28px 20px;text-align:center;font-size:clamp(20px,3vw,34px);line-height:1.15;font-weight:950;color:var(--navy);display:grid;place-items:center;overflow-wrap:anywhere}
+  .story.side .story-name{padding:18px 10px;font-size:clamp(13px,1.5vw,18px)}
   .story.selected{outline:3px solid var(--blue);transform:scale(1)}
   .badge{position:absolute;right:12px;top:12px;width:32px;height:32px;border-radius:50%;display:grid;place-items:center;background:var(--blue);color:#fff;font-weight:1000}
   .story-arrow{top:46%}
@@ -345,9 +345,9 @@
     .transport-inc .transport-amount{grid-column:2;font-size:14px}
     .city-art{height:260px}
     .story-strip{grid-template-columns:72px 1fr 72px;gap:10px;width:calc(100% + 10px);margin-left:-5px}
-    .story{min-height:330px;border-radius:20px}
-    .story .ph{height:270px}
-    .story-name{height:60px;font-size:13px;padding:10px 5px}
+    .story{min-height:220px;border-radius:20px}
+    .story-name{min-height:110px;font-size:19px;padding:18px 12px}
+    .story.side .story-name{font-size:11px;padding:10px 4px;overflow-wrap:anywhere}
     .secondary-row{grid-template-columns:1fr 1fr}
   }
 
@@ -550,16 +550,13 @@
           <button class="arrow right story-arrow" onclick="changeStory(1)">›</button>
           <div class="story-strip">
             <div class="story side" id="storyPrev" onclick="changeStory(-1)">
-              <div class="placeholder ph">SVG</div>
               <div class="story-name"></div>
             </div>
             <div class="story selected" id="storyMain">
-              <div class="placeholder ph" id="storyMainArt">SVG / IMAGEM</div>
               <div class="badge">✓</div>
               <div class="story-name" id="storyMainName"></div>
             </div>
             <div class="story side" id="storyNext" onclick="changeStory(1)">
-              <div class="placeholder ph">SVG</div>
               <div class="story-name"></div>
             </div>
           </div>
@@ -618,7 +615,6 @@
           <h1>Crie seu acesso ao painel</h1>
           <p class="sub">Escolha um login e uma senha para acompanhar os dados do evento no site.</p>
         </header>
-        <div class="stage-empty-art" aria-hidden="true"></div>
         <div class="contract-fields">
           <label class="contract-field full" for="siteUsername">Login do site<input id="siteUsername" autocomplete="username" placeholder="Escolha seu login" maxlength="24" /></label>
           <label class="contract-field" for="sitePassword">Senha<input id="sitePassword" type="password" autocomplete="new-password" placeholder="Mínimo de 6 caracteres" /></label>
@@ -1767,7 +1763,7 @@
       const hour12=(hour24%12)||12;
       currentStep='montagem-dos-dados-do-evento';
       const eventToPresentation={puppets:'teatro-fantoches','theater-music':'teatro-palco','children-congress':'congresso-infantil','complete-show':'parques-arenas','full-congress':'show-completo-2h'};
-      const storyToTerm={'Samuel':'História de Samuel','Fábrica de Heróis':'Fábrica de heróis','História de Davi':'Davi e Golias'};
+      const storyToTerm={'História de Samuel':'História de Samuel','Fábrica de Heróis':'Fábrica de heróis','Davi e Golias':'Davi e Golias','Jonas o profeta fujão':'Jonas o profeta fujão','Turma do Printy Retrô':'Turma do Printy Retrô'};
       const eventCityName=document.getElementById('city').value.trim();
       if(!eventCityName)throw makeReserveError('Informe a cidade do evento antes de continuar.','EVENT_CITY_MISSING','field=city','city');
       const eventCard=document.querySelector('#eventTypeGrid .event-type-card');
@@ -1877,8 +1873,8 @@
   function prevCap(){capIndex=(capIndex-1+capacities.length)%capacities.length;selectCap(capacities[capIndex])}
   function nextCap(){capIndex=(capIndex+1)%capacities.length;selectCap(capacities[capIndex])}
 
-  const stories=['Samuel','Fábrica de Heróis','História de Davi'];
-  let storyIndex=1;
+  const stories=['Fábrica de Heróis','Davi e Golias','Jonas o profeta fujão','Turma do Printy Retrô','História de Samuel'];
+  let storyIndex=0;
   function storyAt(i){return stories[(i+stories.length)%stories.length]}
   function renderStory(){
     const prev=storyAt(storyIndex-1), cur=storyAt(storyIndex), next=storyAt(storyIndex+1);
@@ -1886,10 +1882,7 @@
     const nextEl=document.getElementById('storyNext');
     prevEl.querySelector('.story-name').textContent=prev;
     nextEl.querySelector('.story-name').textContent=next;
-    prevEl.querySelector('.ph').innerHTML='SVG<br>'+prev.toUpperCase();
-    nextEl.querySelector('.ph').innerHTML='SVG<br>'+next.toUpperCase();
     document.getElementById('storyMainName').textContent=cur;
-    document.getElementById('storyMainArt').innerHTML='SVG / IMAGEM<br>'+cur.toUpperCase();
   }
   function changeStory(delta){storyIndex=(storyIndex+delta+stories.length)%stories.length;renderStory()}
 
