@@ -63,12 +63,15 @@
   .venue-photo[data-venue-image="Evento externo"]{background-position:100% 100%}
 
   .event-type-carousel{width:min(100%,980px);margin:18px auto 0;display:grid;grid-template-columns:minmax(70px,.38fr) minmax(240px,1fr) minmax(70px,.38fr);gap:18px;align-items:center}
-  .event-type-peek{height:clamp(250px,42vh,430px);border-radius:28px;opacity:.38;overflow:hidden;transform:scale(.92);background:#fff;box-shadow:var(--shadow)}
-  .event-type-peek .event-art{height:100%;aspect-ratio:auto}
+  .event-type-peek{height:clamp(170px,28vh,270px);border-radius:28px;opacity:.4;overflow:hidden;transform:scale(.92);display:grid;place-items:center;padding:16px;background:#fff;box-shadow:var(--shadow);color:var(--navy);text-align:center;font-size:clamp(15px,1.8vw,22px);font-weight:900;line-height:1.15}
   .event-type-center{position:relative;min-width:0;width:min(100%,560px);margin:auto}
   .event-type-grid{width:100%;margin:0}
-  .event-type-card{overflow:hidden;border:1px solid #e3eaf4;border-radius:26px;background:#fff;color:var(--navy);box-shadow:0 10px 26px rgba(27,53,94,.08)}
-  .event-type-card .event-art{width:min(100%,clamp(250px,42vh,430px));margin-inline:auto}
+  .event-type-card{width:min(100%,clamp(250px,42vh,430px));aspect-ratio:1/1;margin-inline:auto;display:grid;place-items:center;padding:28px;overflow:hidden;border:1px solid #e3eaf4;border-radius:26px;background:#fff;color:var(--navy);box-shadow:0 10px 26px rgba(27,53,94,.08);text-align:center}
+  .event-type-name{font-size:clamp(25px,4vw,42px);font-weight:1000;line-height:1.12;letter-spacing:-.6px;overflow-wrap:anywhere}
+  .event-type-card.admin-media-card{width:auto;aspect-ratio:auto;display:block;padding:0}
+  .event-type-card.admin-media-card .event-art{width:min(100%,clamp(250px,42vh,430px));margin-inline:auto}
+  .event-type-peek.admin-media-peek{height:clamp(250px,42vh,430px);display:block;padding:0}
+  .event-type-peek.admin-media-peek .event-art{height:100%;aspect-ratio:auto}
   .event-art{width:100%;height:auto;aspect-ratio:1 / 1;display:grid;place-items:center;overflow:hidden}
   .event-art.event-art-photo{position:relative;background:transparent}
   .event-art-photo img.event-slide{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .32s ease}
@@ -325,10 +328,13 @@
     .arrow{width:42px;height:42px}
     .arrow.left{left:4px}.arrow.right{right:4px}
     .event-type-carousel{grid-template-columns:42px minmax(0,1fr) 42px;gap:4px;width:calc(100% + 20px);margin-left:-10px}
-    .event-type-peek{height:clamp(235px,36vh,330px);border-radius:18px}
-    .event-type-card .event-art{width:min(100%,clamp(235px,36vh,330px))}
+    .event-type-peek{height:150px;border-radius:18px;padding:8px;font-size:11px}
+    .event-type-card{width:min(100%,clamp(235px,36vh,330px));border-radius:17px;padding:18px}
+    .event-type-card.admin-media-card{width:auto;padding:0}
+    .event-type-card.admin-media-card .event-art{width:min(100%,clamp(235px,36vh,330px))}
+    .event-type-peek.admin-media-peek{height:clamp(235px,36vh,330px);padding:0}
+    .event-type-name{font-size:clamp(23px,7vw,34px)}
     .event-type-center{width:100%}
-    .event-type-card{border-radius:17px}
     .event-type-center .arrow{width:38px;height:38px}
     .capacity-carousel{grid-template-columns:42px minmax(0,1fr) 42px;gap:4px;width:calc(100% + 20px);margin-left:-10px}
     .capacity-carousel .peek.capacity-photo{height:clamp(235px,36vh,330px)}
@@ -762,7 +768,7 @@
     {id:'complete-show',name:'Show Completo',duration:'1h30',team:3,priceCents:450000,model:3},
     {id:'full-congress',name:'Turma do Printy Experience',duration:'3h',team:5,priceCents:600000,model:5}
   ];
-  let selectedEventTypeId='puppets';
+  let selectedEventTypeId='children-congress';
   let travelQuote=null;
   let travelQuoteCity='';
   let travelQuoteRequest=null;
@@ -874,6 +880,7 @@
     'full-congress':'/midia/tipos-evento/audio/modelo5.mp3?v=2'
   };
   let eventPreviewConfig={models:{}};
+  let eventAdminPreviewMode=false;
   let eventPreviewState=null;
   let eventPreviewFrameRequest=0;
   let eventPreviewLoadToken=0;
@@ -905,6 +912,9 @@
     const available=availableEventTypes();
     return available[(index+available.length)%available.length];
   }
+  function renderEventTypeName(event){
+    return `<div class="event-type-name" role="img" aria-label="${event.name}">${event.name}</div>`;
+  }
   function renderEventArtwork(event,interactive=false){
     const active=eventPreviewState?.eventId===event.id;
     const preparing=eventPreviewPendingId===event.id;
@@ -923,9 +933,20 @@
     const event=available[index];
     const previous=eventAt(index-1);
     const next=eventAt(index+1);
-    document.getElementById('eventTypeGrid').innerHTML=`<article class="event-type-card" data-event-type="${event.id}" data-event-name="${event.name}" data-price-cents="${event.priceCents}" data-duration="${event.duration}" data-team="${event.team}">${renderEventArtwork(event,true)}<div class="event-type-price"><strong>${formatEventTypePrice(event.priceCents)}</strong><span>Parcele em até 12x</span></div></article>`;
-    document.getElementById('eventTypePrev').innerHTML=renderEventArtwork(previous);
-    document.getElementById('eventTypePeekNext').innerHTML=renderEventArtwork(next);
+    const cardAttributes=`data-event-type="${event.id}" data-event-name="${event.name}" data-price-cents="${event.priceCents}" data-duration="${event.duration}" data-team="${event.team}"`;
+    if(eventAdminPreviewMode){
+      document.getElementById('eventTypeGrid').innerHTML=`<article class="event-type-card admin-media-card" ${cardAttributes}>${renderEventArtwork(event,true)}<div class="event-type-price"><strong>${formatEventTypePrice(event.priceCents)}</strong><span>Parcele em até 12x</span></div></article>`;
+      document.getElementById('eventTypePrev').classList.add('admin-media-peek');
+      document.getElementById('eventTypePeekNext').classList.add('admin-media-peek');
+      document.getElementById('eventTypePrev').innerHTML=renderEventArtwork(previous);
+      document.getElementById('eventTypePeekNext').innerHTML=renderEventArtwork(next);
+    }else{
+      document.getElementById('eventTypeGrid').innerHTML=`<article class="event-type-card" ${cardAttributes}>${renderEventTypeName(event)}</article><div class="event-type-price"><strong>${formatEventTypePrice(event.priceCents)}</strong><span>Parcele em até 12x</span></div>`;
+      document.getElementById('eventTypePrev').classList.remove('admin-media-peek');
+      document.getElementById('eventTypePeekNext').classList.remove('admin-media-peek');
+      document.getElementById('eventTypePrev').textContent=previous.name;
+      document.getElementById('eventTypePeekNext').textContent=next.name;
+    }
     const roundTripKm=proposalRoundTripKm();
     document.getElementById('eventTypeAvailabilityNotice').textContent=Number.isFinite(roundTripKm)&&roundTripKm>300
       ?'Econômico Simples e Econômico Plus estão disponíveis apenas para trajetos de até 300 km no total (ida e volta).'
@@ -1095,6 +1116,13 @@
   }
   async function loadEventPreviewConfig(){
     try{
+      if(eventAdminToken()){
+        const adminResponse=await fetch('/api/admin/event-proposal/models',{headers:eventAdminAuth(),cache:'no-store'});
+        if(adminResponse.ok){
+          const adminPayload=await adminResponse.json();
+          if(adminPayload&&adminPayload.models){eventPreviewConfig=adminPayload;eventAdminPreviewMode=true;renderEventTypes();return}
+        }
+      }
       const response=await fetch('/api/event-proposal/models',{cache:'no-store'});
       if(!response.ok)return;
       const payload=await response.json();
