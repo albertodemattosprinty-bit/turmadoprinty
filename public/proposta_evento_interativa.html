@@ -67,7 +67,12 @@
   .event-type-center{position:relative;min-width:0;width:min(100%,560px);margin:auto}
   .event-type-grid{width:100%;margin:0}
   .event-type-card{width:min(100%,clamp(250px,42vh,430px));aspect-ratio:1/1;margin-inline:auto;display:grid;place-items:center;padding:28px;overflow:hidden;border:1px solid #e3eaf4;border-radius:26px;background:#fff;color:var(--navy);box-shadow:0 10px 26px rgba(27,53,94,.08);text-align:center}
-  .event-type-name{font-size:clamp(25px,4vw,42px);font-weight:1000;line-height:1.12;letter-spacing:-.6px;overflow-wrap:anywhere}
+  .event-type-name{font-size:clamp(25px,4vw,42px);font-weight:1000;line-height:1.12;letter-spacing:-.6px;color:#fff;text-shadow:0 2px 8px rgba(0,0,0,.22);overflow-wrap:anywhere}
+  .event-type-card:not(.admin-media-card).event-color-puppets,.event-type-peek.event-color-puppets{background:linear-gradient(135deg,#1769d2,#0645a8);border-color:transparent;color:#fff}
+  .event-type-card:not(.admin-media-card).event-color-theater-music,.event-type-peek.event-color-theater-music{background:linear-gradient(130deg,#096bd6 0%,#0d877d 55%,#198f46 100%);border-color:transparent;color:#fff}
+  .event-type-card:not(.admin-media-card).event-color-children-congress,.event-type-peek.event-color-children-congress{background:linear-gradient(130deg,#ef7b1a 0%,#db5c1e 43%,#175cb7 100%);border-color:transparent;color:#fff}
+  .event-type-card:not(.admin-media-card).event-color-complete-show,.event-type-peek.event-color-complete-show{background:linear-gradient(130deg,#d93648 0%,#8b2be2 53%,#1454b8 100%);border-color:transparent;color:#fff}
+  .event-type-card:not(.admin-media-card).event-color-full-congress,.event-type-peek.event-color-full-congress{background:linear-gradient(130deg,#9b6500 0%,#d49700 46%,#174fa4 100%);border-color:transparent;color:#fff}
   .event-type-card.admin-media-card{width:auto;aspect-ratio:auto;display:block;padding:0}
   .event-type-card.admin-media-card .event-art{width:min(100%,clamp(250px,42vh,430px));margin-inline:auto}
   .event-type-peek.admin-media-peek{height:clamp(250px,42vh,430px);display:block;padding:0}
@@ -915,6 +920,10 @@
   function renderEventTypeName(event){
     return `<div class="event-type-name" role="img" aria-label="${event.name}">${event.name}</div>`;
   }
+  function setEventTypeCardColor(element,event){
+    for(const item of eventTypes)element.classList.remove(`event-color-${item.id}`);
+    element.classList.add(`event-color-${event.id}`);
+  }
   function renderEventArtwork(event,interactive=false){
     const active=eventPreviewState?.eventId===event.id;
     const preparing=eventPreviewPendingId===event.id;
@@ -938,12 +947,15 @@
       document.getElementById('eventTypeGrid').innerHTML=`<article class="event-type-card admin-media-card" ${cardAttributes}>${renderEventArtwork(event,true)}<div class="event-type-price"><strong>${formatEventTypePrice(event.priceCents)}</strong><span>Parcele em até 12x</span></div></article>`;
       document.getElementById('eventTypePrev').classList.add('admin-media-peek');
       document.getElementById('eventTypePeekNext').classList.add('admin-media-peek');
+      for(const item of eventTypes){document.getElementById('eventTypePrev').classList.remove(`event-color-${item.id}`);document.getElementById('eventTypePeekNext').classList.remove(`event-color-${item.id}`)}
       document.getElementById('eventTypePrev').innerHTML=renderEventArtwork(previous);
       document.getElementById('eventTypePeekNext').innerHTML=renderEventArtwork(next);
     }else{
-      document.getElementById('eventTypeGrid').innerHTML=`<article class="event-type-card" ${cardAttributes}>${renderEventTypeName(event)}</article><div class="event-type-price"><strong>${formatEventTypePrice(event.priceCents)}</strong><span>Parcele em até 12x</span></div>`;
+      document.getElementById('eventTypeGrid').innerHTML=`<article class="event-type-card event-color-${event.id}" ${cardAttributes}>${renderEventTypeName(event)}</article><div class="event-type-price"><strong>${formatEventTypePrice(event.priceCents)}</strong><span>Parcele em até 12x</span></div>`;
       document.getElementById('eventTypePrev').classList.remove('admin-media-peek');
       document.getElementById('eventTypePeekNext').classList.remove('admin-media-peek');
+      setEventTypeCardColor(document.getElementById('eventTypePrev'),previous);
+      setEventTypeCardColor(document.getElementById('eventTypePeekNext'),next);
       document.getElementById('eventTypePrev').textContent=previous.name;
       document.getElementById('eventTypePeekNext').textContent=next.name;
     }
