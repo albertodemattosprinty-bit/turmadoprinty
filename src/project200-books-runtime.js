@@ -16,7 +16,7 @@ import {
 } from "./project200-books.js";
 
 const BOOK_MODEL = String(process.env.PROJECT200_BOOK_MODEL_LUNA || process.env.PROJECT200_MARIN_MODEL_LUNA || "gpt-5.6-luna").trim();
-const IMAGE_MODEL = String(process.env.PROJECT200_BOOK_IMAGE_MODEL || "gpt-image-1-mini").trim();
+const IMAGE_MODEL = "gpt-image-2.6-flare";
 const COVER_PREFIX = "project200/books/covers";
 const PUBLIC_BASE_URL = String(process.env.R2_PUBLIC_BASE_URL || process.env.CONTENT_BASE_URL || "https://pub-3f5e3a74474b4527bc44ecf90f75585a.r2.dev").replace(/\/+$/, "");
 const LITERARY_STYLES = Object.freeze([
@@ -302,7 +302,7 @@ async function generatePageChunk(apiKey, book, plan, startPage, count, previousT
 
 async function generateBook(apiKey, book) {
   const plan = await generatePlan(apiKey, book);
-  await updateProject200BookGeneration(book.id, { synopsis: plan.synopsis, outline: plan, feedback: "Criando a capa com GPT Image Mini." });
+  await updateProject200BookGeneration(book.id, { synopsis: plan.synopsis, outline: plan, feedback: "Criando a capa com GPT Image 2.6 Flare." });
   const coverImageUrl = await generateAndStoreCover(apiKey, book, plan);
   await updateProject200BookGeneration(book.id, { coverImageUrl, synopsis: plan.synopsis, outline: plan, feedback: "Capa salva no R2. Luna começou a escrever." });
   const pages = [];
