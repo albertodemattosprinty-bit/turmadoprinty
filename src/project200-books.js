@@ -56,8 +56,8 @@ export async function ensureProject200BooksSchema() {
           status text not null default 'queued',
           feedback text not null default 'Na fila para ser escrito por Luna.',
           error_message text not null default '',
-          model_id text not null default 'gpt-5.6-luna',
-          image_model_id text not null default 'gpt-image-1-mini',
+          model_id text not null default 'gpt-6-luna',
+          image_model_id text not null default 'gpt-image-2.6-flare',
           started_at timestamptz,
           published_at timestamptz,
           created_at timestamptz not null default now(),
@@ -65,6 +65,8 @@ export async function ensureProject200BooksSchema() {
           constraint project200_books_page_count_check check (page_count between 1 and 200)
         );
       `);
+      await query(`alter table project200_books alter column model_id set default 'gpt-6-luna';`);
+      await query(`alter table project200_books alter column image_model_id set default 'gpt-image-2.6-flare';`);
       await query(`
         create table if not exists project200_book_pages (
           book_id uuid not null references project200_books(id) on delete cascade,

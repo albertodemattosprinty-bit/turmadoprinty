@@ -15,7 +15,7 @@ import {
   updateProject200BookGeneration
 } from "./project200-books.js";
 
-const BOOK_MODEL = String(process.env.PROJECT200_BOOK_MODEL_LUNA || process.env.PROJECT200_MARIN_MODEL_LUNA || "gpt-5.6-luna").trim();
+const BOOK_MODEL = "gpt-6-luna";
 const IMAGE_MODEL = "gpt-image-2.6-flare";
 const COVER_PREFIX = "project200/books/covers";
 const PUBLIC_BASE_URL = String(process.env.R2_PUBLIC_BASE_URL || process.env.CONTENT_BASE_URL || "https://pub-3f5e3a74474b4527bc44ecf90f75585a.r2.dev").replace(/\/+$/, "");
