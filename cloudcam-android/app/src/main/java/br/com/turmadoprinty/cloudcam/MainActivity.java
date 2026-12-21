@@ -207,6 +207,10 @@ public class MainActivity extends AppCompatActivity {
         elapsedTime = text("00:00", 20, Color.WHITE); elapsedTime.setTypeface(null, 1);
         elapsedTime.setGravity(Gravity.CENTER);
         top.addView(elapsedTime, new FrameLayout.LayoutParams(-1, dp(48), Gravity.CENTER));
+        ImageButton cloud = imageButton(R.drawable.ic_cloud_white, "Abrir nuvem");
+        FrameLayout.LayoutParams cloudParams = new FrameLayout.LayoutParams(dp(46), dp(46), Gravity.START | Gravity.CENTER_VERTICAL);
+        cloudParams.leftMargin = dp(4);
+        top.addView(cloud, cloudParams);
         ImageButton flash = imageButton(R.drawable.ic_flash_white, "Alternar flash");
         FrameLayout.LayoutParams flashParams = new FrameLayout.LayoutParams(dp(44), dp(44), Gravity.END | Gravity.CENTER_VERTICAL);
         top.addView(flash, flashParams);
@@ -218,10 +222,10 @@ public class MainActivity extends AppCompatActivity {
         controls.addView(mode, new FrameLayout.LayoutParams(dp(46), dp(46), Gravity.START | Gravity.CENTER_VERTICAL));
         recordButton = captureButton(0xff1976f3, R.drawable.ic_camera_white, "Capturar foto");
         controls.addView(recordButton, new FrameLayout.LayoutParams(dp(78), dp(78), Gravity.CENTER));
-        ImageButton cloud = imageButton(R.drawable.ic_cloud_white, "Abrir nuvem");
-        FrameLayout.LayoutParams cloudParams = new FrameLayout.LayoutParams(dp(46), dp(46), Gravity.END | Gravity.CENTER_VERTICAL);
-        cloudParams.rightMargin = dp(8);
-        controls.addView(cloud, cloudParams);
+        ImageButton flip = imageButton(R.drawable.ic_switch_camera_white, "Trocar câmera frontal e traseira");
+        FrameLayout.LayoutParams flipParams = new FrameLayout.LayoutParams(dp(46), dp(46), Gravity.END | Gravity.CENTER_VERTICAL);
+        flipParams.rightMargin = dp(8);
+        controls.addView(flip, flipParams);
         bottom.addView(controls, new LinearLayout.LayoutParams(-1, dp(88)));
         FrameLayout.LayoutParams bottomParams = new FrameLayout.LayoutParams(-1, dp(150), Gravity.BOTTOM); root.addView(bottom, bottomParams);
         recordButton.setOnClickListener(v -> { if (videoMode) toggleVideo(); else if (!recording) takePhoto(); });
@@ -234,6 +238,7 @@ public class MainActivity extends AppCompatActivity {
             recordButton.setBackground(circle);
             recordButton.setContentDescription(videoMode ? "Gravar vídeo" : "Capturar foto");
         });
+        flip.setOnClickListener(v -> { if (!recording) { frontCamera = !frontCamera; bindCamera(); } });
         flash.setOnClickListener(v -> { if (camera != null && camera.getCameraInfo().hasFlashUnit()) { Integer torchState = camera.getCameraInfo().getTorchState().getValue(); camera.getCameraControl().enableTorch(!Integer.valueOf(1).equals(torchState)); } });
         cloud.setOnClickListener(v -> openCloudGallery());
         setContentView(root); bindCamera(); retryPendingUploads();
