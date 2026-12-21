@@ -53,9 +53,11 @@ import org.json.JSONObject;
 
 public class MainActivity extends AppCompatActivity {
     private static final String API = "https://www.turmadoprinty.com.br";
+    private static final long MAX_VIDEO_DURATION_MS = 15L * 60 * 1000;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private String token = "";
+    private boolean registering = false;
     private boolean videoMode = false;
     private boolean frontCamera = false;
     private boolean recording = false;
@@ -65,6 +67,13 @@ public class MainActivity extends AppCompatActivity {
     private ImageCapture imageCapture;
     private VideoCapture<Recorder> videoCapture;
     private Recording activeRecording;
+    private long recordingStartedAt;
+    private final Runnable stopAtVideoLimit = () -> {
+        if (recording && activeRecording != null) {
+            showStatus("Limite de 15 minutos atingido; finalizando o vídeo…");
+            activeRecording.stop();
+        }
+    };
     private TextView status;
     private Button shutter;
     private Button modeButton;
@@ -97,16 +106,32 @@ public class MainActivity extends AppCompatActivity {
         LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setGravity(Gravity.CENTER); root.setPadding(dp(28), dp(28), dp(28), dp(28)); root.setBackgroundColor(0xff10131b);
         TextView brand = text("CloudCam", 36, Color.WHITE); brand.setTypeface(null, 1); root.addView(brand, new LinearLayout.LayoutParams(-1, dp(56)));
         TextView subtitle = text("Suas fotos e vídeos, seguros na nuvem", 15, 0xffc2c8d5); root.addView(subtitle, new LinearLayout.LayoutParams(-1, dp(48)));
+        EditText name = new EditText(this); name.setSingleLine(true); name.setHint("Seu nome"); name.setTextColor(Color.WHITE); name.setHintTextColor(0xff9aa3b3); name.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xff9099aa)); name.setVisibility(View.GONE); root.addView(name, new LinearLayout.LayoutParams(-1, dp(56)));
         EditText username = new EditText(this); username.setSingleLine(true); username.setHint("Usuário do site"); username.setTextColor(Color.WHITE); username.setHintTextColor(0xff9aa3b3); username.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xff9099aa)); root.addView(username, new LinearLayout.LayoutParams(-1, dp(56)));
         EditText password = new EditText(this); password.setSingleLine(true); password.setHint("Senha"); password.setInputType(129); password.setTextColor(Color.WHITE); password.setHintTextColor(0xff9aa3b3); password.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xff9099aa)); root.addView(password, new LinearLayout.LayoutParams(-1, dp(56)));
         TextView feedback = text(message, 13, 0xffffd275); LinearLayout.LayoutParams feedbackParams = new LinearLayout.LayoutParams(-1, dp(52)); feedbackParams.topMargin = dp(8); root.addView(feedback, feedbackParams);
         Button login = button("Entrar e abrir câmera"); login.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xff2878f0)); LinearLayout.LayoutParams loginParams = new LinearLayout.LayoutParams(-1, dp(54)); loginParams.topMargin = dp(12); root.addView(login, loginParams);
+        Button register = button("Criar conta nova"); register.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xff303747)); root.addView(register, new LinearLayout.LayoutParams(-1, dp(50)));
+        register.setOnClickListener(v -> {
+            registering = !registering;
+            name.setVisibility(registering ? View.VISIBLE : View.GONE);
+            subtitle.setText(registering ? "Crie sua conta Turma do Printy" : "Suas fotos e vídeos, seguros na nuvem");
+            login.setText(registering ? "Criar conta e abrir câmera" : "Entrar e abrir câmera");
+            register.setText(registering ? "Já tenho uma conta" : "Criar conta nova");
+            feedback.setText("");
+        });
         login.setOnClickListener(v -> {
             login.setEnabled(false); feedback.setText("Conectando à sua conta…");
             io.execute(() -> {
                 try {
                     JSONObject body = new JSONObject(); body.put("username", username.getText().toString().trim()); body.put("password", password.getText().toString());
-                    JSONObject result = jsonRequest("/api/auth/login", "POST", body, null);
+                    String authPath = "/api/auth/login";
+                    if (registering) {
+                        body.put("name", name.getText().toString().trim());
+                        body.put("app", "cloudcam");
+                        authPath = "/api/auth/register";
+                    }
+                    JSONObject result = jsonRequest(authPath, "POST", body, null);
                     token = result.getString("token"); getPreferences(MODE_PRIVATE).edit().putString("cloudcam_token", token).apply();
                     main.post(() -> { if (hasCameraPermission()) showCamera(); else permissionRequest.launch(new String[]{Manifest.permission.CAMERA}); });
                 } catch (Exception ex) { main.post(() -> { login.setEnabled(true); feedback.setText(ex.getMessage()); }); }
@@ -144,7 +169,7 @@ public class MainActivity extends AppCompatActivity {
                 provider = future.get(); provider.unbindAll();
                 Preview preview = new Preview.Builder().build(); preview.setSurfaceProvider(previewView.getSurfaceProvider());
                 imageCapture = new ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).setJpegQuality((byte) 90).build();
-                Recorder recorder = new Recorder.Builder().setQualitySelector(QualitySelector.from(Quality.FHD, FallbackStrategy.lowerQualityOrHigherThan(Quality.HD))).build();
+                Recorder recorder = new Recorder.Builder().setQualitySelector(QualitySelector.from(Quality.HD, FallbackStrategy.lowerQualityOrHigherThan(Quality.SD))).build();
                 videoCapture = VideoCapture.withOutput(recorder);
                 CameraSelector selector = frontCamera ? CameraSelector.DEFAULT_FRONT_CAMERA : CameraSelector.DEFAULT_BACK_CAMERA;
                 camera = provider.bindToLifecycle(this, selector, preview, imageCapture, videoCapture);
@@ -171,33 +196,64 @@ public class MainActivity extends AppCompatActivity {
         FileOutputOptions output = new FileOutputOptions.Builder(file).build();
         PendingRecording pending = videoCapture.getOutput().prepareRecording(this, output).withAudioEnabled();
         activeRecording = pending.start(ContextCompat.getMainExecutor(this), event -> {
-            if (event instanceof VideoRecordEvent.Start) { recording = true; showStatus("Gravando… toque para parar"); }
+            if (event instanceof VideoRecordEvent.Start) {
+                recording = true;
+                recordingStartedAt = System.currentTimeMillis();
+                main.postDelayed(stopAtVideoLimit, MAX_VIDEO_DURATION_MS - 1000);
+                showStatus("Gravando… máximo 15 minutos");
+            }
             else if (event instanceof VideoRecordEvent.Finalize) {
+                main.removeCallbacks(stopAtVideoLimit);
                 recording = false; activeRecording = null;
                 VideoRecordEvent.Finalize finalized = (VideoRecordEvent.Finalize) event;
                 if (finalized.hasError()) { file.delete(); showStatus("Não foi possível concluir o vídeo."); }
-                else upload(file, "video/mp4");
+                else upload(file, "video/mp4", Math.max(0, System.currentTimeMillis() - recordingStartedAt));
             }
         });
     }
 
     private void upload(File file, String type) {
+        upload(file, type, 0);
+    }
+
+    private void upload(File file, String type, long durationMs) {
         showStatus("Enviando para sua nuvem…");
         io.execute(() -> {
             try {
-                JSONObject body = new JSONObject(); body.put("contentType", type); body.put("size", file.length());
-                JSONObject signed = jsonRequest("/api/cloudcam/upload-url", "POST", body, token);
-                HttpURLConnection connection = (HttpURLConnection) new URL(signed.getString("uploadUrl")).openConnection();
-                connection.setRequestMethod("PUT"); connection.setDoOutput(true); connection.setConnectTimeout(30000); connection.setReadTimeout(0); connection.setRequestProperty("Content-Type", type); connection.setFixedLengthStreamingMode(file.length());
-                try (OutputStream output = connection.getOutputStream()) { Files.copy(file.toPath(), output); }
-                int code = connection.getResponseCode(); connection.disconnect();
-                if (code < 200 || code >= 300) throw new Exception("Envio ao R2 recusado (" + code + ").");
-                JSONObject finalizeBody = new JSONObject(); finalizeBody.put("key", signed.getString("key")); finalizeBody.put("contentType", type);
-                main.post(() -> showStatus("Aplicando compressão e salvando na nuvem…"));
-                jsonRequest("/api/cloudcam/finalize", "POST", finalizeBody, token);
-                file.delete(); main.post(() -> showStatus("Salvo e otimizado na nuvem ✓"));
-            } catch (Exception error) { main.post(() -> showStatus("Sem envio. O arquivo ficou protegido no app para tentar de novo.")); }
+                if (type.startsWith("video/") && durationMs > MAX_VIDEO_DURATION_MS) throw new Exception("Cada vídeo pode ter no máximo 15 minutos.");
+                uploadCaptureStream(file, type, durationMs);
+                file.delete(); main.post(() -> showStatus("Salvo e criptografado na nuvem ✓"));
+            } catch (Exception error) { main.post(() -> showStatus(error.getMessage() != null ? error.getMessage() : "Sem envio. O arquivo ficou protegido no app para tentar de novo.")); }
         });
+    }
+
+    private void uploadCaptureStream(File file, String mimeType, long durationMs) throws Exception {
+        HttpURLConnection connection = (HttpURLConnection) new URL(API + "/api/200/life-captures/upload").openConnection();
+        connection.setRequestMethod("POST");
+        connection.setDoOutput(true);
+        connection.setConnectTimeout(30000);
+        connection.setReadTimeout(20 * 60 * 1000);
+        connection.setFixedLengthStreamingMode(file.length());
+        connection.setRequestProperty("Authorization", "Bearer " + token);
+        connection.setRequestProperty("Content-Type", mimeType);
+        connection.setRequestProperty("X-Project200-Stream-Encrypted", "2");
+        connection.setRequestProperty("X-Capture-Mime-Type", mimeType);
+        connection.setRequestProperty("X-Capture-Kind", mimeType.startsWith("video/") ? "video" : "photo");
+        connection.setRequestProperty("X-Capture-Id", java.util.UUID.randomUUID().toString());
+        connection.setRequestProperty("X-Capture-Title", mimeType.startsWith("video/") ? "CloudCam video" : "CloudCam photo");
+        connection.setRequestProperty("X-Capture-Created-At", java.time.Instant.now().toString());
+        connection.setRequestProperty("X-Capture-Duration-Ms", String.valueOf(durationMs));
+        try (OutputStream output = connection.getOutputStream()) { Files.copy(file.toPath(), output); }
+        int code = connection.getResponseCode();
+        java.io.InputStream stream = code < 400 ? connection.getInputStream() : connection.getErrorStream();
+        StringBuilder response = new StringBuilder();
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, java.nio.charset.StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) response.append(line);
+        }
+        connection.disconnect();
+        JSONObject result = new JSONObject(response.toString());
+        if (code < 200 || code >= 300) throw new Exception(result.optString("error", "Não foi possível criptografar a captura."));
     }
 
     private void retryPendingUploads() {
@@ -207,7 +263,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private JSONObject jsonRequest(String path, String method, JSONObject body, String bearer) throws Exception {
-        HttpURLConnection connection = (HttpURLConnection) new URL(API + path).openConnection(); connection.setRequestMethod(method); connection.setConnectTimeout(20000); connection.setReadTimeout(path.equals("/api/cloudcam/finalize") ? 10 * 60 * 1000 : 30000); connection.setRequestProperty("Accept", "application/json");
+        HttpURLConnection connection = (HttpURLConnection) new URL(API + path).openConnection(); connection.setRequestMethod(method); connection.setConnectTimeout(20000); connection.setReadTimeout(path.equals("/api/200/life-captures/upload") ? 10 * 60 * 1000 : 30000); connection.setRequestProperty("Accept", "application/json");
         if (bearer != null) connection.setRequestProperty("Authorization", "Bearer " + bearer);
         if (body != null) { connection.setDoOutput(true); connection.setRequestProperty("Content-Type", "application/json"); try (OutputStream output = connection.getOutputStream()) { output.write(body.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)); } }
         int code = connection.getResponseCode(); java.io.InputStream stream = code < 400 ? connection.getInputStream() : connection.getErrorStream(); StringBuilder response = new StringBuilder();
@@ -217,7 +273,7 @@ public class MainActivity extends AppCompatActivity {
 
     private void loadCloudCount() {
         io.execute(() -> {
-            try { JSONObject result = jsonRequest("/api/cloudcam/media", "GET", null, token); main.post(() -> showStatus(result.optJSONArray("items") != null ? result.optJSONArray("items").length() + " arquivos seguros na nuvem" : "CloudCam pronta")); }
+            try { JSONObject result = jsonRequest("/api/200/life-captures", "GET", null, token); main.post(() -> showStatus(result.optJSONArray("captures") != null ? result.optJSONArray("captures").length() + " arquivos seguros na nuvem" : "CloudCam pronta")); }
             catch (Exception ignored) { main.post(() -> showStatus("CloudCam pronta")); }
         });
     }
@@ -225,14 +281,20 @@ public class MainActivity extends AppCompatActivity {
         showStatus("Carregando sua nuvem…");
         io.execute(() -> {
             try {
-                JSONObject result = jsonRequest("/api/cloudcam/media", "GET", null, token);
-                org.json.JSONArray items = result.optJSONArray("items");
+                JSONObject result = jsonRequest("/api/200/life-captures", "GET", null, token);
+                org.json.JSONArray items = result.optJSONArray("captures");
                 if (items == null || items.length() == 0) { main.post(() -> { showStatus("A nuvem ainda está vazia"); Toast.makeText(this, "Suas próximas capturas aparecem aqui.", Toast.LENGTH_SHORT).show(); }); return; }
                 String[] labels = new String[items.length()]; String[] urls = new String[items.length()]; String[] types = new String[items.length()];
                 for (int i = 0; i < items.length(); i++) {
-                    JSONObject item = items.getJSONObject(i); String key = item.optString("key", "Arquivo");
-                    labels[i] = key.substring(key.lastIndexOf('/') + 1) + " · " + android.text.format.Formatter.formatFileSize(this, item.optLong("size"));
-                    urls[i] = item.optString("downloadUrl"); types[i] = key.endsWith(".mp4") ? "video/mp4" : "image/jpeg";
+                    JSONObject item = items.getJSONObject(i);
+                    String kind = item.optString("kind", "photo");
+                    String title = item.optString("title", "").trim();
+                    String mime = item.optString("mimeType", kind.equals("video") ? "video/mp4" : "image/jpeg");
+                    labels[i] = (title.isEmpty() ? (kind.equals("video") ? "Vídeo" : "Foto") : title) + " · " + android.text.format.Formatter.formatFileSize(this, item.optLong("sizeBytes"));
+                    String mediaUrl = item.optString("mediaUrl", item.optString("remoteUrl", ""));
+                    Uri parsed = Uri.parse(API + mediaUrl);
+                    urls[i] = parsed.buildUpon().appendQueryParameter("token", token).build().toString();
+                    types[i] = mime;
                 }
                 main.post(() -> {
                     showStatus(items.length() + " arquivos seguros na nuvem");
@@ -245,5 +307,5 @@ public class MainActivity extends AppCompatActivity {
         });
     }
     private void showStatus(String value) { if (status != null) status.setText(value); }
-    @Override protected void onDestroy() { if (activeRecording != null) activeRecording.stop(); io.shutdown(); super.onDestroy(); }
+    @Override protected void onDestroy() { main.removeCallbacks(stopAtVideoLimit); if (activeRecording != null) activeRecording.stop(); io.shutdown(); super.onDestroy(); }
 }

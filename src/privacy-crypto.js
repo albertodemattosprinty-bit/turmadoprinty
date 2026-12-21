@@ -1,4 +1,7 @@
 import crypto from "node:crypto";
+import { createWriteStream } from "node:fs";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 
 import { query } from "./db.js";
 
@@ -6,6 +9,7 @@ const DATA_ALGORITHM = "aes-256-gcm";
 const DATA_ENVELOPE_VERSION = 1;
 const KEY_BYTES = 32;
 const IV_BYTES = 12;
+const STREAM_ENVELOPE_MAGIC = Buffer.from("P200ENC2", "ascii");
 let privacySchemaPromise = null;
 
 function isTruthy(value) {
@@ -223,7 +227,68 @@ export async function encryptUserBuffer(userId, buffer, context) {
   }), "utf8");
 }
 
+export async function* encryptUserBufferStream(userId, source, context) {
+  const key = await getOrCreateUserDataKey(userId);
+  if (!key) throw new Error("Configure PROJECT200_DATA_KEK para criptografar esta midia.");
+  const iv = crypto.randomBytes(IV_BYTES);
+  const cipher = crypto.createCipheriv(DATA_ALGORITHM, key, iv);
+  cipher.setAAD(buildAad(userId, context));
+  yield Buffer.concat([STREAM_ENVELOPE_MAGIC, iv]);
+  for await (const chunk of source) {
+    const encrypted = cipher.update(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    if (encrypted.length) yield encrypted;
+  }
+  const final = cipher.final();
+  if (final.length) yield final;
+  yield cipher.getAuthTag();
+}
+
+async function* decryptUserBufferChunks(userId, source, context) {
+  const key = await getOrCreateUserDataKey(userId);
+  if (!key) throw new Error("Os dados estao criptografados, mas a chave-mestra nao esta disponivel.");
+  let pending = Buffer.alloc(0);
+  let decipher = null;
+  for await (const chunk of source) {
+    pending = Buffer.concat([pending, Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)]);
+    if (!decipher && pending.length >= STREAM_ENVELOPE_MAGIC.length + IV_BYTES) {
+      if (!pending.subarray(0, STREAM_ENVELOPE_MAGIC.length).equals(STREAM_ENVELOPE_MAGIC)) {
+        throw new Error("Envelope criptografado de captura invalido.");
+      }
+      const ivStart = STREAM_ENVELOPE_MAGIC.length;
+      decipher = crypto.createDecipheriv(DATA_ALGORITHM, key, pending.subarray(ivStart, ivStart + IV_BYTES));
+      decipher.setAAD(buildAad(userId, context));
+      pending = pending.subarray(ivStart + IV_BYTES);
+    }
+    if (decipher && pending.length > 16) {
+      const dataEnd = pending.length - 16;
+      const plaintext = decipher.update(pending.subarray(0, dataEnd));
+      pending = pending.subarray(dataEnd);
+      if (plaintext.length) yield plaintext;
+    }
+  }
+  if (!decipher || pending.length !== 16) throw new Error("Envelope criptografado de captura incompleto.");
+  decipher.setAuthTag(pending);
+  const final = decipher.final();
+  if (final.length) yield final;
+}
+
+export async function decryptUserBufferStreamToFile(userId, source, context, filePath) {
+  await pipeline(Readable.from(decryptUserBufferChunks(userId, source, context)), createWriteStream(filePath));
+}
+
 export async function decryptUserBuffer(userId, envelopeBuffer, context) {
+  const rawEnvelope = Buffer.from(envelopeBuffer || Buffer.alloc(0));
+  if (rawEnvelope.length >= STREAM_ENVELOPE_MAGIC.length + IV_BYTES + 16
+    && rawEnvelope.subarray(0, STREAM_ENVELOPE_MAGIC.length).equals(STREAM_ENVELOPE_MAGIC)) {
+    const key = await getOrCreateUserDataKey(userId);
+    if (!key) throw new Error("Os dados estao criptografados, mas a chave-mestra nao esta disponivel.");
+    const ivStart = STREAM_ENVELOPE_MAGIC.length;
+    return decryptBuffer(key, {
+      iv: rawEnvelope.subarray(ivStart, ivStart + IV_BYTES),
+      data: rawEnvelope.subarray(ivStart + IV_BYTES, rawEnvelope.length - 16),
+      tag: rawEnvelope.subarray(rawEnvelope.length - 16)
+    }, buildAad(userId, context));
+  }
   const key = await getOrCreateUserDataKey(userId);
   if (!key) {
     throw new Error("Os dados estao criptografados, mas a chave-mestra nao esta disponivel.");

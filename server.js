@@ -1,11 +1,13 @@
 import "./src/load-env.js";
 
-import { createReadStream, existsSync, statSync } from "node:fs";
-import { access, mkdir, readFile, writeFile } from "node:fs/promises";
+import { createReadStream, createWriteStream, existsSync, statSync } from "node:fs";
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import crypto from "node:crypto";
 import http from "node:http";
+import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { DeleteObjectCommand, GetObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
@@ -95,7 +97,7 @@ import { createProject200BooksRuntime } from "./src/project200-books-runtime.js"
 import { completeProject200BibleChapter, getProject200Reading, recordProject200ReadingBlocks, saveProject200BiblePlan, saveProject200ReadingPosition } from "./src/project200-reading.js";
 import { getProject200BibleVersion, rewriteProject200BibleChapter } from "./src/project200-bible-versions.js";
 import { getProject201AppUpdateConfig, saveProject201AppUpdateConfig } from "./src/project201-app-update.js";
-import { decryptUserBuffer, encryptUserBuffer } from "./src/privacy-crypto.js";
+import { decryptUserBuffer, decryptUserBufferStreamToFile, encryptUserBuffer, encryptUserBufferStream } from "./src/privacy-crypto.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -5530,9 +5532,82 @@ async function handleProject200LifeCapturePatchRequest(request, response, captur
   }
 }
 
+async function handleProject200LifeCaptureStreamUploadRequest(request, response, user) {
+  const mimeType = String(request.headers["x-capture-mime-type"] || request.headers["content-type"] || "")
+    .split(";")[0].trim().toLowerCase();
+  const kind = String(request.headers["x-capture-kind"] || "").trim().toLowerCase();
+  const sizeBytes = Number(request.headers["content-length"]);
+  const durationMs = Math.max(0, Math.trunc(Number(request.headers["x-capture-duration-ms"] || 0) || 0));
+  const captureId = String(request.headers["x-capture-id"] || "").trim() || crypto.randomUUID();
+  const createdAt = request.headers["x-capture-created-at"] ? new Date(String(request.headers["x-capture-created-at"])) : new Date();
+  const title = String(request.headers["x-capture-title"] || (kind === "video" ? "CloudCam video" : "CloudCam photo")).trim().slice(0, 180);
+  const maxBytes = 2 * 1024 * 1024 * 1024;
+  if (!new Set(["image/jpeg", "video/mp4"]).has(mimeType) || !new Set(["photo", "video"]).has(kind)
+    || (kind === "photo" && mimeType !== "image/jpeg") || (kind === "video" && mimeType !== "video/mp4")) {
+    sendJson(response, 400, { error: "Formato de captura nao suportado." });
+    request.resume();
+    return;
+  }
+  if (!Number.isSafeInteger(sizeBytes) || sizeBytes < 1 || sizeBytes > maxBytes) {
+    sendJson(response, 413, { error: "O arquivo excede o limite de armazenamento do CloudCam." });
+    request.resume();
+    return;
+  }
+  if (kind === "video" && durationMs > 15 * 60 * 1000) {
+    sendJson(response, 413, { error: "Cada video pode ter no maximo 15 minutos." });
+    request.resume();
+    return;
+  }
+  if (Number.isNaN(createdAt.getTime())) {
+    sendJson(response, 400, { error: "Data da captura invalida." });
+    request.resume();
+    return;
+  }
+
+  try {
+    const usernamePart = String(user.username || user.id || "usuario").trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-") || "usuario";
+    const now = new Date();
+    const baseKey = `project200/life-captures/${usernamePart}/${now.getFullYear()}/${String(now.getMonth() + 1).padStart(2, "0")}/${String(now.getDate()).padStart(2, "0")}/${Date.now()}-${crypto.randomUUID().slice(0, 8)}`;
+    const mediaKey = `${baseKey}.${kind === "video" ? "mp4" : "jpg"}`;
+    await getProject200PrivateR2Client().send(new PutObjectCommand({
+      Bucket: R2_PRIVATE_BUCKET,
+      Key: mediaKey,
+      Body: Readable.from(encryptUserBufferStream(user.id, request, project200LifeCaptureEncryptionContext(captureId, "media"))),
+      ContentLength: sizeBytes + 36,
+      ContentType: "application/vnd.project200.encrypted+json",
+      CacheControl: "private, no-store",
+      Metadata: { originalContentType: mimeType, "encrypted-format": "p200-stream-v2" }
+    }));
+    const mediaUrl = buildProject200LifeCaptureMediaRoute(captureId, "media");
+    const capture = await upsertProject200LifeCapture(user.id, {
+      id: captureId,
+      kind,
+      title,
+      noteText: "",
+      createdAt: createdAt.toISOString(),
+      mimeType,
+      mediaKey,
+      mediaUrl,
+      previewKey: "",
+      previewUrl: "",
+      sizeBytes,
+      durationMs,
+      metadata: { source: "cloudcam-android", encryptedFormat: "p200-stream-v2" }
+    });
+    sendJson(response, 201, { ok: true, capture: hydrateProject200LifeCapturePrivateUrls(capture) });
+  } catch (error) {
+    request.resume();
+    sendJson(response, 400, { error: error instanceof Error ? error.message : "Nao foi possivel criptografar e salvar a captura." });
+  }
+}
+
 async function handleProject200LifeCaptureUploadRequest(request, response) {
   const user = await requireAuth(request, response);
   if (!user) return;
+  if (String(request.headers["x-project200-stream-encrypted"] || "") === "2") {
+    await handleProject200LifeCaptureStreamUploadRequest(request, response, user);
+    return;
+  }
   try {
     const body = await readJsonBody(request);
     const captureId = String(body?.captureId || "").trim() || crypto.randomUUID();
@@ -5729,8 +5804,32 @@ async function handleProject200LifeCaptureMediaRequest(request, response, captur
     const storedUrl = part === "preview" ? String(capture.previewUrl || "") : String(capture.mediaUrl || "");
     let buffer;
     if (isProject200PrivateLifeCaptureUrl(storedUrl)) {
-      const encryptedBuffer = await readProject200PrivateR2ObjectBuffer(key);
-      buffer = await decryptUserBuffer(capture.userId || user.id, encryptedBuffer, project200LifeCaptureEncryptionContext(capture.id, part));
+      const storedObject = await getProject200PrivateR2Client().send(new GetObjectCommand({ Bucket: R2_PRIVATE_BUCKET, Key: key }));
+      if (storedObject.Metadata?.["encrypted-format"] === "p200-stream-v2") {
+        const temporaryDirectory = await mkdtemp(path.join(os.tmpdir(), "project200-capture-"));
+        const plaintextPath = path.join(temporaryDirectory, "capture.media");
+        try {
+          await decryptUserBufferStreamToFile(
+            capture.userId || user.id,
+            storedObject.Body,
+            project200LifeCaptureEncryptionContext(capture.id, part),
+            plaintextPath
+          );
+          response.writeHead(200, {
+            "Content-Type": String(capture.mimeType || "application/octet-stream"),
+            "Content-Length": statSync(plaintextPath).size,
+            "Cache-Control": "private, max-age=300",
+            "X-Content-Type-Options": "nosniff"
+          });
+          await pipeline(createReadStream(plaintextPath), response);
+        } finally {
+          await rm(temporaryDirectory, { recursive: true, force: true });
+        }
+        return;
+      }
+      const encryptedChunks = [];
+      for await (const chunk of storedObject.Body || []) encryptedChunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      buffer = await decryptUserBuffer(capture.userId || user.id, Buffer.concat(encryptedChunks), project200LifeCaptureEncryptionContext(capture.id, part));
     } else {
       // Captures created before private storage still live in the original R2 bucket.
       // Keep their raw URL hidden and proxy the object only after owner authentication.
@@ -5749,7 +5848,8 @@ async function handleProject200LifeCaptureMediaRequest(request, response, captur
     });
     response.end(buffer);
   } catch (error) {
-    sendJson(response, 400, { error: error instanceof Error ? error.message : "Nao foi possivel abrir a midia privada." });
+    if (response.headersSent) response.destroy(error instanceof Error ? error : undefined);
+    else sendJson(response, 400, { error: error instanceof Error ? error.message : "Nao foi possivel abrir a midia privada." });
   }
 }
 
