@@ -260,9 +260,7 @@
     if (heading) heading.textContent = headingText;
     const visible = state.booksView === "home" && !state.activeBookCategory && !state.bookSearch ? source.slice(0, 6) : source;
     const emptyMessage = isMineView ? "Seus livros aparecerão aqui. Use Criar livro para começar." : "Nenhum livro encontrado nesta seleção.";
-    const showBible = state.booksView === "home" && !state.activeBookCategory && !state.bookSearch;
-    const bibleCard = showBible ? `<article class="book-card bible-book-card"><button class="book-card-open" type="button" data-open-bible aria-label="Bíblia Sagrada"><span class="book-card-cover bible-book-cover"><span class="bible-book-cross">✦</span><span class="book-card-progress">66 livros</span></span></button><div class="book-card-info"><strong class="book-card-title">Bíblia Sagrada</strong><span class="book-card-author">Leitura completa</span></div></article>` : "";
-    grid.innerHTML = bibleCard + visible.map(bookCardMarkup).join("") || `<div class="books-empty">${emptyMessage}</div>`;
+    grid.innerHTML = visible.map(bookCardMarkup).join("") || `<div class="books-empty">${emptyMessage}</div>`;
     document.querySelector(".books-points-section")?.toggleAttribute("hidden", isMineView);
     void hydrateOfflineCoverImages();
   }

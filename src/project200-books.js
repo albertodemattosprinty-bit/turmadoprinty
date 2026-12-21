@@ -78,6 +78,7 @@ export async function ensureProject200BooksSchema() {
       await query(`alter table project200_books add column if not exists author_name text not null default '';`);
       await query(`alter table project200_books add column if not exists category_names text[] not null default '{}';`);
       await query(`alter table project200_books add column if not exists chapter_count smallint not null default 1;`);
+      await query(`alter table project200_books add column if not exists archived_at timestamptz;`);
       await query(`alter table project200_books alter column model_id set default 'gpt-6-luna';`);
       await query(`alter table project200_books alter column image_model_id set default 'gpt-image-2.6-flare';`);
       await query(`
@@ -136,7 +137,8 @@ export async function listProject200Books(userId) {
             (b.author_user_id = $1) as is_mine
        from project200_books b
        join users u on u.id = b.author_user_id
-      where b.status = 'ready' or (b.author_user_id = $1 and b.status in ('queued', 'generating'))
+      where b.archived_at is null
+        and (b.status = 'ready' or (b.author_user_id = $1 and b.status in ('queued', 'generating')))
       order by case when b.status = 'ready' then 0 else 1 end, b.published_at desc nulls last, b.created_at desc`,
     [userId]
   );
