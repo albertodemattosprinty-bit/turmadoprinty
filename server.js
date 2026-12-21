@@ -5505,8 +5505,10 @@ async function handleProject200LifeCaptureListRequest(request, response) {
   const user = await requireAuth(request, response);
   if (!user) return;
   try {
-    const captures = await listProject200LifeCaptures(user.id);
-    sendJson(response, 200, { ok: true, captures: captures.map(hydrateProject200LifeCapturePrivateUrls) });
+    const requestUrl = new URL(request.url || "/api/200/life-captures", "http://" + (request.headers.host || "localhost"));
+    const limit = Math.max(0, Math.min(500, Math.trunc(Number(requestUrl.searchParams.get("limit")) || 0)));
+    const captures = await listProject200LifeCaptures(user.id, limit);
+    sendJson(response, 200, { ok: true, captures: captures.map(hydrateProject200LifeCapturePrivateUrls), limited: limit > 0 });
   } catch (error) {
     sendJson(response, 400, {
       error: error instanceof Error ? error.message : "Nao foi possivel carregar sua memoria."

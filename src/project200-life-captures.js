@@ -83,10 +83,12 @@ function mapLifeCaptureRow(row) {
   };
 }
 
-export async function listProject200LifeCaptures(userId) {
+export async function listProject200LifeCaptures(userId, limit = 0) {
   await ensureProject200LifeCapturesSchema();
   const normalizedUserId = normalizeId(userId);
   if (!normalizedUserId) return [];
+  const requestedLimit = Math.trunc(Number(limit) || 0);
+  const safeLimit = requestedLimit > 0 ? Math.max(1, Math.min(500, requestedLimit)) : 0;
   const result = await query(
     `
       select *
@@ -95,8 +97,9 @@ export async function listProject200LifeCaptures(userId) {
         and coalesce(metadata->>'hiddenFromLibrary', 'false') <> 'true'
         and coalesce(metadata->>'source', '') not like 'project200-%-chat%'
       order by created_at_capture desc, created_at desc
+      ${safeLimit ? "limit $2" : ""}
     `,
-    [normalizedUserId]
+    safeLimit ? [normalizedUserId, safeLimit] : [normalizedUserId]
   );
   return result.rows.map(mapLifeCaptureRow).filter(Boolean);
 }
