@@ -124,7 +124,7 @@ function buildPlanSchema(chapterCount) {
 }
 
 async function generatePlan(apiKey, book) {
-  const chapterCount = Math.max(1, Math.min(20, Math.ceil(book.pageCount / 10)));
+  const chapterCount = Math.max(1, Math.min(book.pageCount, Number(book.chapterCount || 1)));
   const neutralInstructions = neutralPromptInstructions(book);
   const plan = await requestStructuredJson(apiKey, {
     name: "project200_book_plan",
@@ -154,11 +154,10 @@ async function generatePlan(apiKey, book) {
     maxOutputTokens: 5000,
     safetyId: book.authorUserId
   });
-  const pagesPerChapter = Math.ceil(book.pageCount / chapterCount);
   plan.chapters = plan.chapters.map((chapter, index) => ({
     ...chapter,
-    startPage: index * pagesPerChapter + 1,
-    endPage: Math.min(book.pageCount, (index + 1) * pagesPerChapter)
+    startPage: Math.floor(index * book.pageCount / chapterCount) + 1,
+    endPage: Math.floor((index + 1) * book.pageCount / chapterCount)
   })).filter((chapter) => chapter.startPage <= book.pageCount);
   return plan;
 }
@@ -267,6 +266,8 @@ async function generatePageChunk(apiKey, book, plan, startPage, count, previousT
             ? "Faça cada página avançar exatamente o conteúdo pedido, sem acrescentar floreios ou convenções não solicitadas."
             : "Não resuma acontecimentos apenas para correr. Faça cada página avançar a narrativa ou argumento.",
           "O campo pageNumber deve corresponder exatamente à página solicitada.",
+          "O campo title deve conter somente o título do capítulo quando a página for exatamente a startPage desse capítulo; em todas as outras páginas title deve ser uma string vazia. Nunca repita o título do capítulo em páginas seguintes.",
+          "Não repita o título do capítulo no início do conteúdo da página; ele é apresentado separadamente no campo title.",
           ...neutralInstructions
         ].join(" "),
         input: [
@@ -286,7 +287,7 @@ async function generatePageChunk(apiKey, book, plan, startPage, count, previousT
       });
       const pages = (Array.isArray(result?.pages) ? result.pages : []).map((page, index) => ({
         pageNumber: pageNumbers[index],
-        title: String(page?.title || `Página ${pageNumbers[index]}`).trim().slice(0, 140),
+        title: (() => { const chapter = chapterForPage(plan, pageNumbers[index]); return pageNumbers[index] === chapter?.startPage ? String(chapter?.title || page?.title || `Capítulo ${plan.chapters.indexOf(chapter) + 1}`).trim().slice(0, 140) : ""; })(),
         content: normalizePageContent(page?.content)
       }));
       if (pages.length !== count) throw new Error("Luna devolveu uma quantidade incorreta de páginas.");

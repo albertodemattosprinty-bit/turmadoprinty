@@ -860,7 +860,7 @@
       if (!book || !scroll) throw new Error("Livro indisponível.");
       let bookChunkIndex = 0;
       const pages = (Array.isArray(book.pages) ? book.pages : []).map((page) => `
-        <article class="book-page"><span class="book-page-number">Página ${Number(page.pageNumber || 0)}</span><h3>${escapeHtml(page.title)}</h3>${splitReadingParagraphs(page.content).map((chunk) => { const index = bookChunkIndex++; return `<button type="button" class="book-reading-chunk${index === 0 ? " is-active" : ""}" data-reading-chunk="${index}">${escapeHtml(chunk)}</button>`; }).join("")}</article>`).join("");
+        <article class="book-page"><span class="book-page-number">Página ${Number(page.pageNumber || 0)}</span>${page.title ? `<h3>${escapeHtml(page.title)}</h3>` : ""}${splitReadingParagraphs(page.content).map((chunk) => { const index = bookChunkIndex++; return `<button type="button" class="book-reading-chunk${index === 0 ? " is-active" : ""}" data-reading-chunk="${index}">${escapeHtml(chunk)}</button>`; }).join("")}</article>`).join("");
       scroll.innerHTML = `
         <section class="book-reader-hero">
           ${bookCoverMarkup(book, "book-reader-cover")}
@@ -889,6 +889,8 @@
     const message = byId("bookCreateMessage");
     const payload = {
       title: byId("bookTitleInput")?.value || "",
+      authorName: byId("bookAuthorNameInput")?.value || "",
+      chapterCount: Number(byId("bookChapterCountInput")?.value || 1),
       literaryStyle: state.literaryStyle,
       coverStyle: byId("bookCoverStyleSelect")?.value || "Editorial cinematográfica",
       pageCount: Number(byId("bookPageCountInput")?.value || 12),
@@ -1002,6 +1004,18 @@
     if (card) void openBook(String(card.dataset.bookId || ""));
   });
   byId("bookCreateForm")?.addEventListener("submit", submitBook);
+  byId("bookPageCountInput")?.addEventListener("input", (event) => {
+    const pages = Math.max(1, Math.min(200, Number(event.currentTarget.value || 1) || 1));
+    const chapters = byId("bookChapterCountInput");
+    if (!chapters) return;
+    chapters.max = String(pages);
+    if (Number(chapters.value || 1) > pages) chapters.value = String(pages);
+  });
+  byId("bookCreateForm")?.addEventListener("reset", () => window.setTimeout(() => {
+    const pages = byId("bookPageCountInput");
+    const chapters = byId("bookChapterCountInput");
+    if (pages && chapters) chapters.max = String(Math.max(1, Number(pages.value || 12) || 12));
+  }, 0));
   document.addEventListener("submit", (event) => {
     if (event.target?.id === "bookCoverRegenerateForm") void regenerateCover(event);
   });

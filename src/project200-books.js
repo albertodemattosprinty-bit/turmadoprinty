@@ -6,6 +6,7 @@ function normalizeBookRow(row = {}, { includePages = false } = {}) {
   const book = {
     id: String(row.id || ""),
     title: String(row.title || ""),
+    chapterCount: Number(row.chapter_count || 1),
     literaryStyle: String(row.literary_style || ""),
     coverStyle: String(row.cover_style || ""),
     contextPrompt: String(row.context_prompt || ""),
@@ -44,7 +45,9 @@ export async function ensureProject200BooksSchema() {
         create table if not exists project200_books (
           id uuid primary key default gen_random_uuid(),
           author_user_id uuid not null references users(id) on delete cascade,
+          author_name text not null default '',
           title text not null,
+          chapter_count smallint not null default 1,
           literary_style text not null default 'Romance',
           cover_style text not null default 'Editorial cinematografica',
           context_prompt text not null default '',
@@ -65,6 +68,8 @@ export async function ensureProject200BooksSchema() {
           constraint project200_books_page_count_check check (page_count between 1 and 200)
         );
       `);
+      await query(`alter table project200_books add column if not exists author_name text not null default '';`);
+      await query(`alter table project200_books add column if not exists chapter_count smallint not null default 1;`);
       await query(`alter table project200_books alter column model_id set default 'gpt-6-luna';`);
       await query(`alter table project200_books alter column image_model_id set default 'gpt-image-2.6-flare';`);
       await query(`
@@ -93,17 +98,20 @@ export async function ensureProject200BooksSchema() {
 export async function createProject200Book(userId, payload = {}) {
   await ensureProject200BooksSchema();
   const title = String(payload.title || "").replace(/\s+/gu, " ").trim().slice(0, 140);
+  const authorName = String(payload.authorName || "").replace(/\s+/gu, " ").trim().slice(0, 120);
+  const pageCount = Math.max(1, Math.min(200, Number(payload.pageCount || 12) || 12));
+  const chapterCount = Math.max(1, Math.min(pageCount, Math.trunc(Number(payload.chapterCount || 1) || 1)));
   const literaryStyle = String(payload.literaryStyle || "Romance").replace(/\s+/gu, " ").trim().slice(0, 80) || "Romance";
   const coverStyle = String(payload.coverStyle || "Editorial cinematografica").replace(/\s+/gu, " ").trim().slice(0, 120) || "Editorial cinematografica";
   const contextPrompt = String(payload.contextPrompt || "").trim().slice(0, 30000);
-  const pageCount = Math.max(1, Math.min(200, Number(payload.pageCount || 12) || 12));
   if (title.length < 2) throw new Error("Dê um título para o livro.");
+  if (!authorName) throw new Error("Informe o nome do autor.");
   if (contextPrompt.length < 20) throw new Error("Conte um pouco mais sobre o livro no contexto criativo.");
   const result = await query(
-    `insert into project200_books (author_user_id, title, literary_style, cover_style, context_prompt, page_count)
-     values ($1, $2, $3, $4, $5, $6)
+    `insert into project200_books (author_user_id, author_name, title, literary_style, cover_style, context_prompt, page_count, chapter_count)
+     values ($1, $2, $3, $4, $5, $6, $7, $8)
      returning *`,
-    [userId, title, literaryStyle, coverStyle, contextPrompt, pageCount]
+    [userId, authorName, title, literaryStyle, coverStyle, contextPrompt, pageCount, chapterCount]
   );
   return normalizeBookRow(result.rows[0]);
 }
@@ -111,7 +119,7 @@ export async function createProject200Book(userId, payload = {}) {
 export async function listProject200Books(userId) {
   await ensureProject200BooksSchema();
   const result = await query(
-    `select b.*, coalesce(nullif(trim(u.name), ''), nullif(trim(u.username), ''), 'Autor iLife') as author_name
+    `select b.*, coalesce(nullif(trim(b.author_name), ''), nullif(trim(u.name), ''), nullif(trim(u.username), ''), 'Autor iLife') as author_name
        from project200_books b
        join users u on u.id = b.author_user_id
       where b.status = 'ready' or b.author_user_id = $1
@@ -124,7 +132,7 @@ export async function listProject200Books(userId) {
 export async function getProject200Book(userId, bookId) {
   await ensureProject200BooksSchema();
   const result = await query(
-    `select b.*, coalesce(nullif(trim(u.name), ''), nullif(trim(u.username), ''), 'Autor iLife') as author_name,
+    `select b.*, coalesce(nullif(trim(b.author_name), ''), nullif(trim(u.name), ''), nullif(trim(u.username), ''), 'Autor iLife') as author_name,
             coalesce((
               select jsonb_agg(jsonb_build_object('pageNumber', p.page_number, 'title', p.title, 'content', p.content) order by p.page_number)
                 from project200_book_pages p where p.book_id = b.id
@@ -141,7 +149,7 @@ export async function getProject200Book(userId, bookId) {
 export async function getProject200BookForAdmin(bookId) {
   await ensureProject200BooksSchema();
   const result = await query(
-    `select b.*, coalesce(nullif(trim(u.name), ''), nullif(trim(u.username), ''), 'Autor iLife') as author_name
+    `select b.*, coalesce(nullif(trim(b.author_name), ''), nullif(trim(u.name), ''), nullif(trim(u.username), ''), 'Autor iLife') as author_name
        from project200_books b
        join users u on u.id = b.author_user_id
       where b.id = $1
@@ -183,7 +191,7 @@ export async function claimNextProject200Book() {
        where b.id = next_book.id
       returning b.*
     )
-    select b.*, coalesce(nullif(trim(u.name), ''), nullif(trim(u.username), ''), 'Autor iLife') as author_name
+    select b.*, coalesce(nullif(trim(b.author_name), ''), nullif(trim(u.name), ''), nullif(trim(u.username), ''), 'Autor iLife') as author_name
       from claimed_book b
       join users u on u.id = b.author_user_id
   `);

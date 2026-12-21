@@ -50,6 +50,7 @@
 .book-create-intro h2{margin:0;font-family:"Sora",sans-serif;font-size:clamp(1.55rem,6vw,2.5rem)}
 .book-create-intro p{margin:8px 0 0;color:rgba(255,255,255,.58);line-height:1.45}
 .book-field{display:grid;gap:8px}
+.book-field-help{color:rgba(255,255,255,.48);font-size:.72rem;line-height:1.4}
 .book-field>span,.book-style-label{font-size:.75rem;font-weight:900;text-transform:uppercase;letter-spacing:.1em;color:rgba(255,255,255,.58)}
 .book-field input,.book-field select,.book-field textarea{width:100%;border:1px solid rgba(255,255,255,.14);border-radius:16px;background:rgba(255,255,255,.07);color:#fff;padding:15px 16px;font:inherit;outline:none}
 .book-field textarea{min-height:150px;resize:vertical;line-height:1.48}
