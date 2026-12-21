@@ -8,6 +8,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { DeleteObjectCommand, GetObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { createCanvas } from "@napi-rs/canvas";
 import JSZip from "jszip";
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
@@ -57,6 +58,7 @@ import { updateLatestTermCouponByUserId, updateLatestTermTaxDocument } from "./s
 import { archiveAdminEventFlow, createEventCoupon, deleteEventCoupon, ensureEventFlowSchema, getEventPresentations, listAdminEventFlow, listEventCoupons, markContractorPanelReached, markEventTermSubmitted, normalizeEventPageSlug, recordProposalActivity, recordProposalVisit, resolveEventPage, resolveEventPricing, updateEventCoupon } from "./src/event-flow.js";
 import { confirmEventLodging, confirmEventPayment, createEventExpenseNote, ensureEventContractingSchema, getEventContractTeamPhoto, getEventContractVenuePhoto, getEventContractWorkflow, getEventExpenseNoteFile, getEventPromoVideoFile, listUnreadEventUserIds, markEventUpdatesViewed, reportEventPayment, saveEventContractTeamMembers, saveEventContractTeamPhoto, saveEventContractVenuePhoto, saveEventLodging, saveEventPromoVideo } from "./src/event-contracting.js";
 import { buildEventPromoNarration, composeEventPromoVideo, synthesizeEventPromoNarration } from "./src/event-promo-video.js";
+import { optimizeCloudCamObject } from "./src/cloudcam-media.js";
 import { compileProject200ExerciseVideo } from "./src/project200-exercise-video.js";
 import { EVENT_CHURCH_IMAGE_DEFAULTS, generateEventChurchArtwork } from "./src/event-church-artwork.js";
 import { getEventChurchArtworkFile, saveEventChurchArtwork } from "./src/event-church-artwork-store.js";
@@ -16702,6 +16704,105 @@ const server = http.createServer(async (request, response) => {
     sendJson(response, 410, {
       error: "A confirmacao por email esta pausada nesta versao."
     });
+    return;
+  }
+
+  if (pathname === "/api/cloudcam/upload-url" && request.method === "POST") {
+    try {
+      const user = await requireAuth(request, response);
+      if (!user) return;
+      const body = await readJsonBody(request);
+      const contentType = String(body.contentType || "").toLowerCase();
+      const size = Number(body.size);
+      const allowedTypes = new Set(["image/jpeg", "image/webp", "video/mp4"]);
+      if (!allowedTypes.has(contentType) || !Number.isSafeInteger(size) || size < 1 || size > 2 * 1024 * 1024 * 1024) {
+        sendJson(response, 400, { error: "Arquivo inválido ou acima do limite de 2 GB." });
+        return;
+      }
+      const extension = contentType === "image/webp" ? "webp" : contentType === "image/jpeg" ? "jpg" : "mp4";
+      const key = `cloudcam/${String(user.id)}/${Date.now()}-${crypto.randomUUID()}.${extension}`;
+      const command = new PutObjectCommand({
+        Bucket: R2_PRIVATE_BUCKET,
+        Key: key,
+        ContentType: contentType,
+        ContentLength: size,
+        Metadata: { "cloudcam-user": String(user.id) }
+      });
+      const uploadUrl = await getSignedUrl(getProject200PrivateR2Client(), command, { expiresIn: 900 });
+      sendJson(response, 200, { ok: true, key, uploadUrl, expiresIn: 900 });
+    } catch (error) {
+      sendJson(response, 500, { error: error instanceof Error ? error.message : "Não foi possível preparar o envio." });
+    }
+    return;
+  }
+
+  if (pathname === "/api/cloudcam/media" && request.method === "GET") {
+    try {
+      const user = await requireAuth(request, response);
+      if (!user) return;
+      const prefix = `cloudcam/${String(user.id)}/`;
+      const result = await getProject200PrivateR2Client().send(new ListObjectsV2Command({
+        Bucket: R2_PRIVATE_BUCKET,
+        Prefix: prefix,
+        MaxKeys: 100
+      }));
+      const items = await Promise.all((result.Contents || []).map(async (item) => ({
+        key: item.Key,
+        size: item.Size || 0,
+        lastModified: item.LastModified || null,
+        downloadUrl: await getSignedUrl(getProject200PrivateR2Client(), new GetObjectCommand({
+          Bucket: R2_PRIVATE_BUCKET,
+          Key: item.Key
+        }), { expiresIn: 3600 })
+      })));
+      sendJson(response, 200, { ok: true, items });
+    } catch (error) {
+      sendJson(response, 500, { error: error instanceof Error ? error.message : "Não foi possível carregar a nuvem." });
+    }
+    return;
+  }
+
+  if (pathname === "/api/cloudcam/media" && request.method === "DELETE") {
+    try {
+      const user = await requireAuth(request, response);
+      if (!user) return;
+      const body = await readJsonBody(request);
+      const prefix = `cloudcam/${String(user.id)}/`;
+      const key = typeof body.key === "string" ? body.key : "";
+      if (!key.startsWith(prefix) || key.includes("..")) {
+        sendJson(response, 400, { error: "Arquivo inválido." });
+        return;
+      }
+      await getProject200PrivateR2Client().send(new DeleteObjectCommand({ Bucket: R2_PRIVATE_BUCKET, Key: key }));
+      sendJson(response, 200, { ok: true });
+    } catch (error) {
+      sendJson(response, 500, { error: error instanceof Error ? error.message : "Não foi possível excluir o arquivo." });
+    }
+    return;
+  }
+
+  if (pathname === "/api/cloudcam/finalize" && request.method === "POST") {
+    try {
+      const user = await requireAuth(request, response);
+      if (!user) return;
+      const body = await readJsonBody(request);
+      const prefix = `cloudcam/${String(user.id)}/`;
+      const key = typeof body.key === "string" ? body.key : "";
+      const contentType = String(body.contentType || "").toLowerCase();
+      if (!key.startsWith(prefix) || key.includes("..") || !["image/jpeg", "video/mp4"].includes(contentType)) {
+        sendJson(response, 400, { error: "Arquivo CloudCam inválido." });
+        return;
+      }
+      const result = await optimizeCloudCamObject({
+        client: getProject200PrivateR2Client(),
+        bucket: R2_PRIVATE_BUCKET,
+        key,
+        contentType
+      });
+      sendJson(response, 200, { ok: true, ...result });
+    } catch (error) {
+      sendJson(response, 500, { error: error instanceof Error ? error.message : "Não foi possível otimizar o arquivo." });
+    }
     return;
   }
 
