@@ -10,6 +10,7 @@ import {
   getProject200Book,
   getProject200BookForAdmin,
   listProject200Books,
+  PROJECT200_BOOK_CATEGORIES,
   resetGeneratingProject200Books,
   updateProject200BookCover,
   updateProject200BookGeneration
@@ -147,6 +148,7 @@ async function generatePlan(apiKey, book) {
         ? "Estilo literário: Neutro, sem estilo predefinido; siga exclusivamente o contexto criativo do autor."
         : `Estilo literário: ${book.literaryStyle}`,
       `Páginas: ${book.pageCount}`,
+      `Categorias escolhidas pelo autor: ${(Array.isArray(book.categories) ? book.categories : []).join(", ")}`,
       `Estilo visual da capa: ${book.coverStyle}`,
       `Contexto criativo do autor: ${book.contextPrompt}`,
       `Crie exatamente ${chapterCount} capítulos no plano.`
@@ -368,7 +370,7 @@ export function createProject200BooksRuntime({ requireAuth, requireAdmin, readJs
     if (!user) return;
     try {
       const books = await listProject200Books(user.id);
-      sendJson(response, 200, { books, literaryStyles: LITERARY_STYLES, model: BOOK_MODEL, imageModel: IMAGE_MODEL, isAdmin: String(user?.role || "").trim().toUpperCase() === "ADMIN" });
+      sendJson(response, 200, { books, literaryStyles: LITERARY_STYLES, categories: PROJECT200_BOOK_CATEGORIES, model: BOOK_MODEL, imageModel: IMAGE_MODEL, isAdmin: String(user?.role || "").trim().toUpperCase() === "ADMIN" });
     } catch (error) {
       sendJson(response, 500, { error: error instanceof Error ? error.message : "Não foi possível abrir a biblioteca." });
     }

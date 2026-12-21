@@ -1,7 +1,7 @@
 (function initProject200Books() {
   const TOKEN_KEY = "turma_do_printy_token";
   const byId = (id) => document.getElementById(id);
-  const state = { books: [], loading: false, pollTimer: 0, literaryStyle: "Romance", isAdmin: false, coverEditorBook: null, bible: null, bibleLoading: null, bibleBook: 0, bibleChapter: 0, bibleVerse: 0, bibleVersions: new Map(), bibleVersionLoading: new Map(), bibleGeneratingKey: "", bibleCompletingKey: "", activeChunk: 0, reading: null, pendingBlocks: [], savingBlocks: [], readingSavePromise: null, pendingReadingPosition: null, readingPositionTimer: 0, readingPositionPromise: null, readingFeedbackTimer: 0, readingRhythmInterval: 0, readingRhythmTimer: 0, readingBlocksSinceFeedback: 0, queuedBlockKeys: new Set(), currentChunks: [], currentContext: null, chunkStartedAt: 0, readerTouch: null, offlineCoverUrls: new Map(), planStep: 0, planStartedAt: 0, planLetters: 0, plan: { lettersPerSecond: 14.7, durationMonths: 12, durationDays: 0, repeatDays: [0,1,2,3,4,5,6], scheduleConfig: null, scheduleLabel: "Todos os dias" } };
+  const state = { books: [], loading: false, pollTimer: 0, literaryStyle: "Romance", isAdmin: false, booksView: "home", activeBookCategory: "", bookSearch: "", selectedBookCategories: [], coverEditorBook: null, bible: null, bibleLoading: null, bibleBook: 0, bibleChapter: 0, bibleVerse: 0, bibleVersions: new Map(), bibleVersionLoading: new Map(), bibleGeneratingKey: "", bibleCompletingKey: "", activeChunk: 0, reading: null, pendingBlocks: [], savingBlocks: [], readingSavePromise: null, pendingReadingPosition: null, readingPositionTimer: 0, readingPositionPromise: null, readingFeedbackTimer: 0, readingRhythmInterval: 0, readingRhythmTimer: 0, readingBlocksSinceFeedback: 0, queuedBlockKeys: new Set(), currentChunks: [], currentContext: null, chunkStartedAt: 0, readerTouch: null, offlineCoverUrls: new Map(), planStep: 0, planStartedAt: 0, planLetters: 0, plan: { lettersPerSecond: 14.7, durationMonths: 12, durationDays: 0, repeatDays: [0,1,2,3,4,5,6], scheduleConfig: null, scheduleLabel: "Todos os dias" } };
   const BIBLE_TOTAL_CHARACTERS = 3809122;
   const BIBLE_TOTAL_CHAPTERS = 1189;
   const READING_CHARACTERS_PER_SECOND = 25;
@@ -9,6 +9,16 @@
   const OFFLINE_INDEX_KEY = "project_200_offline_books_v1";
   const LOCAL_READING_POSITIONS_KEY = "project_200_reading_positions_v1";
   const COVER_STYLES = ["Editorial cinematográfica", "Minimalista premium", "Ilustração 3D", "Aquarela artística", "Fantasia épica", "Fotográfica realista", "Vintage clássica", "Anime contemporâneo", "Infantil colorida", "Sombria e misteriosa"];
+  const BOOK_CATEGORIES = ["Desenvolvimento pessoal", "Saúde", "Negócios", "Hábitos", "Produtividade", "Finanças", "Psicologia"];
+  const BOOK_CATEGORY_ICONS = {
+    "Desenvolvimento pessoal": '<path d="M8 16c2 2 4 3 4 3C20 13 22 7 21 3c-4-1-10 1-16 9l3 4Zm-3-4-3 1 2-5 5-2M12 19l-1 3 5-2 2-5M8 19c-1 3-5 3-5 3s0-4 3-5"/>',
+    "Saúde": '<path d="M12 21 3 12a5.5 5.5 0 0 1 9-6 5.5 5.5 0 0 1 9 6zM3 12h5l2-4 3 8 2-4h6"/>',
+    "Negócios": '<rect x="2" y="7" width="20" height="15" rx="2"/><path d="M8 7V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v3M2 12c6 3 14 3 20 0"/>',
+    "Hábitos": '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M7 2v5M17 2v5M3 9h18m-14 6 3 3 7-6"/>',
+    "Produtividade": '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>',
+    "Finanças": '<path d="M3 3v18h18M6 15l5-5 4 3 6-8m-5 0h5v5"/>',
+    "Psicologia": '<path d="M12 4a4 4 0 0 0-7 3 4 4 0 0 0-2 7 4 4 0 0 0 3 6 4 4 0 0 0 6-2V4Zm0 0a4 4 0 0 1 7 3 4 4 0 0 1 2 7 4 4 0 0 1-3 6 4 4 0 0 1-6-2M5 7c0 2 1 3 3 3m-5 4c2-1 4 0 5 2m11-9c0 2-1 3-3 3m5 4c-2-1-4 0-5 2"/>'
+  };
 
   function getToken() {
     try {
@@ -203,21 +213,60 @@
     if (summary) summary.textContent = `Você tem ${Math.floor(Number(reading.exactPoints || 0))} pontos de leitura totais`;
   }
 
+  function renderBookCategories() {
+    const nav = byId("booksCategories");
+    if (!nav) return;
+    const categories = ["", ...BOOK_CATEGORIES];
+    const labels = ["Todas", ...BOOK_CATEGORIES];
+    nav.innerHTML = categories.map((category, index) => `<button class="books-category-button${state.activeBookCategory === category ? " is-active" : ""}" type="button" data-books-category="${escapeHtml(category)}" aria-pressed="${state.activeBookCategory === category}"><span class="books-category-icon"><svg viewBox="0 0 24 24" aria-hidden="true">${category ? BOOK_CATEGORY_ICONS[category] : '<path d="M4 5.5c3.4-.8 6-.2 8 1.3 2-1.5 4.6-2.1 8-1.3v13c-3.4-.8-6-.2-8 1.3-2-1.5-4.6-2.1-8-1.3v-13Z"/><path d="M12 7v12"/>'}</svg></span><span>${escapeHtml(labels[index])}</span></button>`).join("");
+  }
+
+  function renderBookCategoryChoices() {
+    const choices = byId("bookCategoryChoices");
+    if (!choices) return;
+    choices.innerHTML = BOOK_CATEGORIES.map((category) => `<label class="book-category-choice"><input type="checkbox" value="${escapeHtml(category)}" ${state.selectedBookCategories.includes(category) ? "checked" : ""}/><span class="book-category-choice-mark" aria-hidden="true">✓</span><span>${escapeHtml(category)}</span></label>`).join("");
+  }
+
+  function bookCardMarkup(book) {
+    const pending = book.status !== "ready";
+    const downloaded = isOfflineDownloaded("book", book.id);
+    const categories = Array.isArray(book.categories) ? book.categories : [];
+    return `<article class="book-card">
+      <button class="book-card-open" type="button" data-book-id="${escapeHtml(book.id)}" aria-label="${escapeHtml(book.title)}, um livro de ${escapeHtml(book.authorName)}" ${pending ? 'data-book-pending="true"' : ""}>${bookCoverMarkup(book, "book-card-cover")}</button>
+      ${pending ? "" : `<button class="book-download-button${downloaded ? " is-downloaded" : ""}" type="button" data-download-book-id="${escapeHtml(book.id)}" aria-label="${downloaded ? `${escapeHtml(book.title)} disponível offline` : `Baixar ${escapeHtml(book.title)} para ler offline`}" title="${downloaded ? "Disponível offline" : "Baixar para ler offline"}">${downloadIconMarkup(downloaded)}</button>`}
+      <div class="book-card-info"><strong class="book-card-title">${escapeHtml(book.title)}</strong><span class="book-card-author">${escapeHtml(book.authorName)}</span>${categories.length ? `<div class="book-card-categories">${categories.map((category) => `<span>${escapeHtml(category)}</span>`).join("")}</div>` : ""}${pending ? `<span class="book-card-state">${escapeHtml(book.feedback || "Luna está escrevendo...")}</span>` : ""}</div>
+    </article>`;
+  }
+
   function renderLibrary() {
     const grid = byId("booksGrid");
     if (!grid) return;
     renderReadingPointsSummary();
+    renderBookCategories();
+    const hero = document.querySelector(".books-hero");
+    const categories = byId("booksCategories");
+    const createButton = byId("booksCreateMineButton");
+    const heading = byId("booksListHeading");
+    const isMineView = state.booksView === "mine";
+    if (hero) hero.hidden = state.booksView !== "home";
+    if (categories) categories.hidden = isMineView;
+    if (createButton) createButton.hidden = !isMineView;
+    document.querySelectorAll("[data-books-view]").forEach((button) => button.classList.toggle("is-active", button.dataset.booksView === state.booksView));
+    let source = isMineView ? state.books.filter((book) => book.isMine) : state.books.filter((book) => book.status === "ready" || book.isMine);
+    if (state.activeBookCategory) source = source.filter((book) => (Array.isArray(book.categories) ? book.categories : []).includes(state.activeBookCategory));
+    if (state.bookSearch) {
+      const term = state.bookSearch.toLocaleLowerCase("pt-BR");
+      source = source.filter((book) => [book.title, book.authorName, ...(book.categories || [])].some((value) => String(value || "").toLocaleLowerCase("pt-BR").includes(term)));
+    }
+    const headingText = state.bookSearch ? "Resultados da busca" : isMineView ? "Meus livros" : state.activeBookCategory || (state.booksView === "library" ? "Biblioteca geral" : state.booksView === "explore" ? "Explorar livros" : "Destaques da biblioteca");
+    if (heading) heading.textContent = headingText;
+    const visible = state.booksView === "home" && !state.activeBookCategory && !state.bookSearch ? source.slice(0, 6) : source;
+    const emptyMessage = isMineView ? "Seus livros aparecerão aqui. Use Criar livro para começar." : "Nenhum livro encontrado nesta seleção.";
+    const showBible = state.booksView === "home" && !state.activeBookCategory && !state.bookSearch;
     const bibleDownloaded = isOfflineDownloaded("bible");
-    const bibleCard = `<article class="book-card bible-book-card">
-      <button class="book-card-open" type="button" data-open-bible aria-label="Bíblia Sagrada"><span class="book-card-cover bible-book-cover"><span class="bible-book-cross">✦</span><span class="book-card-progress">66 livros</span></span></button>
-      <button class="book-download-button${bibleDownloaded ? " is-downloaded" : ""}" type="button" data-download-bible aria-label="${bibleDownloaded ? "Bíblia disponível offline" : "Baixar Bíblia para ler offline"}" title="${bibleDownloaded ? "Disponível offline" : "Baixar para ler offline"}">${downloadIconMarkup(bibleDownloaded)}</button>
-    </article>`;
-    grid.innerHTML = bibleCard + state.books.map((book) => `
-      <article class="book-card">
-        <button class="book-card-open" type="button" data-book-id="${escapeHtml(book.id)}" aria-label="${escapeHtml(book.title)}, um livro de ${escapeHtml(book.authorName)}" ${book.status === "ready" ? "" : "data-book-pending=\"true\""}>${bookCoverMarkup(book, "book-card-cover")}</button>
-        <button class="book-download-button${isOfflineDownloaded("book", book.id) ? " is-downloaded" : ""}" type="button" data-download-book-id="${escapeHtml(book.id)}" aria-label="${isOfflineDownloaded("book", book.id) ? `${escapeHtml(book.title)} disponível offline` : `Baixar ${escapeHtml(book.title)} para ler offline`}" title="${isOfflineDownloaded("book", book.id) ? "Disponível offline" : "Baixar para ler offline"}" ${book.status === "ready" ? "" : "disabled"}>${downloadIconMarkup(isOfflineDownloaded("book", book.id))}</button>
-      </article>
-    `).join("") + (!state.books.length ? '<div class="books-empty">A Bíblia já está disponível. Toque em + para criar o primeiro livro com Luna.</div>' : "");
+    const bibleCard = showBible ? `<article class="book-card bible-book-card"><button class="book-card-open" type="button" data-open-bible aria-label="Bíblia Sagrada"><span class="book-card-cover bible-book-cover"><span class="bible-book-cross">✦</span><span class="book-card-progress">66 livros</span></span></button><button class="book-download-button${bibleDownloaded ? " is-downloaded" : ""}" type="button" data-download-bible aria-label="${bibleDownloaded ? "Bíblia disponível offline" : "Baixar Bíblia para ler offline"}" title="${bibleDownloaded ? "Disponível offline" : "Baixar para ler offline"}">${downloadIconMarkup(bibleDownloaded)}</button><div class="book-card-info"><strong class="book-card-title">Bíblia Sagrada</strong><span class="book-card-author">Leitura completa</span></div></article>` : "";
+    grid.innerHTML = bibleCard + visible.map(bookCardMarkup).join("") || `<div class="books-empty">${emptyMessage}</div>`;
+    document.querySelector(".books-points-section")?.toggleAttribute("hidden", isMineView);
     void hydrateOfflineCoverImages();
   }
 
@@ -881,9 +930,15 @@
     event.preventDefault();
     const submit = byId("bookCreateSubmit");
     const message = byId("bookCreateMessage");
+    const categories = [...(byId("bookCategoryChoices")?.querySelectorAll("input:checked") || [])].map((input) => input.value);
+    if (!categories.length) {
+      if (message) message.textContent = "Escolha pelo menos uma categoria para o livro.";
+      return;
+    }
     const payload = {
       title: byId("bookTitleInput")?.value || "",
       authorName: byId("bookAuthorNameInput")?.value || "",
+      categories,
       chapterCount: Number(byId("bookChapterCountInput")?.value || 1),
       literaryStyle: state.literaryStyle,
       coverStyle: byId("bookCoverStyleSelect")?.value || "Editorial cinematográfica",
@@ -896,7 +951,9 @@
       const result = await apiFetch("/api/200/books", { method: "POST", body: JSON.stringify(payload) });
       if (event.currentTarget) event.currentTarget.reset();
       state.literaryStyle = "Romance";
+      state.selectedBookCategories = [];
       document.querySelectorAll("[data-book-style]").forEach((chip) => chip.classList.toggle("is-selected", chip.dataset.bookStyle === state.literaryStyle));
+      renderBookCategoryChoices();
       setCreateOpen(false);
       if (byId("booksStatus")) byId("booksStatus").textContent = `“${result?.book?.title || "Livro"}” entrou na fila. Luna continuará escrevendo mesmo se você fechar.`;
       await loadLibrary({ quiet: true });
@@ -937,7 +994,27 @@
   document.addEventListener("click", (event) => {
     const openButton = event.target.closest('[data-open-modal="booksModal"]');
     if (openButton) window.setTimeout(() => { void loadLibrary(); void loadReadingProgress(); }, 0);
-    if (event.target.closest("#openBookCreate")) setCreateOpen(true);
+    const viewButton = event.target.closest("[data-books-view]");
+    if (viewButton) {
+      state.booksView = String(viewButton.dataset.booksView || "home");
+      state.activeBookCategory = "";
+      renderLibrary();
+      byId("booksHome")?.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+    const categoryButton = event.target.closest("[data-books-category]");
+    if (categoryButton) {
+      state.activeBookCategory = String(categoryButton.dataset.booksCategory || "");
+      state.booksView = "explore";
+      renderLibrary();
+      return;
+    }
+    if (event.target.closest("#booksCreateMineButton")) {
+      state.booksView = "mine";
+      state.activeBookCategory = "";
+      renderLibrary();
+      setCreateOpen(true);
+    }
     if (event.target.closest("#closeBookCreate")) setCreateOpen(false);
     if (event.target.closest("#closeBookReader")) { void flushReadingBlocks({ force: true }); void flushReadingPosition({ force: true }); setReaderOpen(false); }
     const downloadBookButton = event.target.closest("[data-download-book-id]");
@@ -997,6 +1074,14 @@
     const card = event.target.closest("[data-book-id]");
     if (card) void openBook(String(card.dataset.bookId || ""));
   });
+  byId("booksSearchInput")?.addEventListener("input", (event) => {
+    state.bookSearch = String(event.currentTarget.value || "").trim();
+    renderLibrary();
+  });
+  byId("booksSearchInput")?.closest(".books-search")?.addEventListener("click", () => {
+    if (window.matchMedia("(max-width: 760px)").matches) byId("booksSearchInput")?.focus();
+  });
+  renderBookCategoryChoices();
   byId("bookCreateForm")?.addEventListener("submit", submitBook);
   byId("bookPageCountInput")?.addEventListener("input", (event) => {
     const pages = Math.max(1, Math.min(200, Number(event.currentTarget.value || 1) || 1));

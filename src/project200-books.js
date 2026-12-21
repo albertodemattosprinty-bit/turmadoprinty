@@ -2,10 +2,16 @@ import { query } from "./db.js";
 
 let schemaPromise = null;
 
+export const PROJECT200_BOOK_CATEGORIES = Object.freeze([
+  "Desenvolvimento pessoal", "Saúde", "Negócios", "Hábitos", "Produtividade", "Finanças", "Psicologia"
+]);
+
 function normalizeBookRow(row = {}, { includePages = false } = {}) {
   const book = {
     id: String(row.id || ""),
     title: String(row.title || ""),
+    categories: Array.isArray(row.category_names) ? row.category_names.map((item) => String(item || "")).filter(Boolean) : [],
+    isMine: Boolean(row.is_mine),
     chapterCount: Number(row.chapter_count || 1),
     literaryStyle: String(row.literary_style || ""),
     coverStyle: String(row.cover_style || ""),
@@ -46,6 +52,7 @@ export async function ensureProject200BooksSchema() {
           id uuid primary key default gen_random_uuid(),
           author_user_id uuid not null references users(id) on delete cascade,
           author_name text not null default '',
+          category_names text[] not null default '{}',
           title text not null,
           chapter_count smallint not null default 1,
           literary_style text not null default 'Romance',
@@ -69,6 +76,7 @@ export async function ensureProject200BooksSchema() {
         );
       `);
       await query(`alter table project200_books add column if not exists author_name text not null default '';`);
+      await query(`alter table project200_books add column if not exists category_names text[] not null default '{}';`);
       await query(`alter table project200_books add column if not exists chapter_count smallint not null default 1;`);
       await query(`alter table project200_books alter column model_id set default 'gpt-6-luna';`);
       await query(`alter table project200_books alter column image_model_id set default 'gpt-image-2.6-flare';`);
@@ -99,6 +107,9 @@ export async function createProject200Book(userId, payload = {}) {
   await ensureProject200BooksSchema();
   const title = String(payload.title || "").replace(/\s+/gu, " ").trim().slice(0, 140);
   const authorName = String(payload.authorName || "").replace(/\s+/gu, " ").trim().slice(0, 120);
+  const categories = [...new Set((Array.isArray(payload.categories) ? payload.categories : [])
+    .map((item) => String(item || "").replace(/\s+/gu, " ").trim())
+    .filter((item) => PROJECT200_BOOK_CATEGORIES.includes(item)))];
   const pageCount = Math.max(1, Math.min(200, Number(payload.pageCount || 12) || 12));
   const chapterCount = Math.max(1, Math.min(pageCount, Math.trunc(Number(payload.chapterCount || 1) || 1)));
   const literaryStyle = String(payload.literaryStyle || "Romance").replace(/\s+/gu, " ").trim().slice(0, 80) || "Romance";
@@ -106,12 +117,13 @@ export async function createProject200Book(userId, payload = {}) {
   const contextPrompt = String(payload.contextPrompt || "").trim().slice(0, 30000);
   if (title.length < 2) throw new Error("Dê um título para o livro.");
   if (!authorName) throw new Error("Informe o nome do autor.");
+  if (!categories.length) throw new Error("Escolha pelo menos uma categoria para o livro.");
   if (contextPrompt.length < 20) throw new Error("Conte um pouco mais sobre o livro no contexto criativo.");
   const result = await query(
-    `insert into project200_books (author_user_id, author_name, title, literary_style, cover_style, context_prompt, page_count, chapter_count)
-     values ($1, $2, $3, $4, $5, $6, $7, $8)
+    `insert into project200_books (author_user_id, author_name, category_names, title, literary_style, cover_style, context_prompt, page_count, chapter_count)
+     values ($1, $2, $3::text[], $4, $5, $6, $7, $8, $9)
      returning *`,
-    [userId, authorName, title, literaryStyle, coverStyle, contextPrompt, pageCount, chapterCount]
+    [userId, authorName, categories, title, literaryStyle, coverStyle, contextPrompt, pageCount, chapterCount]
   );
   return normalizeBookRow(result.rows[0]);
 }
@@ -119,7 +131,8 @@ export async function createProject200Book(userId, payload = {}) {
 export async function listProject200Books(userId) {
   await ensureProject200BooksSchema();
   const result = await query(
-    `select b.*, coalesce(nullif(trim(b.author_name), ''), nullif(trim(u.name), ''), nullif(trim(u.username), ''), 'Autor iLife') as author_name
+    `select b.*, coalesce(nullif(trim(b.author_name), ''), nullif(trim(u.name), ''), nullif(trim(u.username), ''), 'Autor iLife') as author_name,
+            (b.author_user_id = $1) as is_mine
        from project200_books b
        join users u on u.id = b.author_user_id
       where b.status = 'ready' or (b.author_user_id = $1 and b.status in ('queued', 'generating'))
