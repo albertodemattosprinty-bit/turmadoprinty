@@ -122,7 +122,7 @@ export async function listProject200Books(userId) {
     `select b.*, coalesce(nullif(trim(b.author_name), ''), nullif(trim(u.name), ''), nullif(trim(u.username), ''), 'Autor iLife') as author_name
        from project200_books b
        join users u on u.id = b.author_user_id
-      where b.status = 'ready' or b.author_user_id = $1
+      where b.status = 'ready' or (b.author_user_id = $1 and b.status in ('queued', 'generating'))
       order by case when b.status = 'ready' then 0 else 1 end, b.published_at desc nulls last, b.created_at desc`,
     [userId]
   );

@@ -161,15 +161,9 @@
     return String(value || "").replace(/[&<>"]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[char]);
   }
 
-  function statusLabel(book) {
-    if (book.status === "ready") return `${book.pageCount} páginas`;
-    if (book.status === "failed") return "Geração interrompida";
-    return `${book.generatedPageCount || 0} de ${book.pageCount} páginas`;
-  }
-
-  function bookCoverMarkup(book, className = "book-card-cover", progress = "") {
+  function bookCoverMarkup(book, className = "book-card-cover") {
     const image = book?.coverImageUrl ? `<img src="${escapeHtml(book.coverImageUrl)}" data-offline-cover-id="${escapeHtml(book.id)}" alt="" loading="lazy" />` : '<span class="book-cover-fallback" aria-hidden="true"></span>';
-    return `<span class="${className} book-cover-composed">${image}${progress ? `<span class="book-card-progress">${escapeHtml(progress)}</span>` : ""}</span>`;
+    return `<span class="${className} book-cover-composed">${image}</span>`;
   }
 
   function downloadIconMarkup(downloaded) {
@@ -220,7 +214,7 @@
     </article>`;
     grid.innerHTML = bibleCard + state.books.map((book) => `
       <article class="book-card">
-        <button class="book-card-open" type="button" data-book-id="${escapeHtml(book.id)}" aria-label="${escapeHtml(book.title)}, um livro de ${escapeHtml(book.authorName)}" ${book.status === "ready" ? "" : "data-book-pending=\"true\""}>${bookCoverMarkup(book, "book-card-cover", statusLabel(book))}</button>
+        <button class="book-card-open" type="button" data-book-id="${escapeHtml(book.id)}" aria-label="${escapeHtml(book.title)}, um livro de ${escapeHtml(book.authorName)}" ${book.status === "ready" ? "" : "data-book-pending=\"true\""}>${bookCoverMarkup(book, "book-card-cover")}</button>
         <button class="book-download-button${isOfflineDownloaded("book", book.id) ? " is-downloaded" : ""}" type="button" data-download-book-id="${escapeHtml(book.id)}" aria-label="${isOfflineDownloaded("book", book.id) ? `${escapeHtml(book.title)} disponível offline` : `Baixar ${escapeHtml(book.title)} para ler offline`}" title="${isOfflineDownloaded("book", book.id) ? "Disponível offline" : "Baixar para ler offline"}" ${book.status === "ready" ? "" : "disabled"}>${downloadIconMarkup(isOfflineDownloaded("book", book.id))}</button>
       </article>
     `).join("") + (!state.books.length ? '<div class="books-empty">A Bíblia já está disponível. Toque em + para criar o primeiro livro com Luna.</div>' : "");
