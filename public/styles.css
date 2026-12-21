@@ -7653,8 +7653,9 @@ body[data-page="home"] .schedule-card strong, body[data-page="eventos"] .schedul
 @media (max-width: 760px) {
   .show-hero { display: flex; flex-direction: column; }
   .show-hero-copy { display: none; }
-  .show-hero-image { min-height: 0; aspect-ratio: auto; }
-  .show-hero-image picture, .show-hero-image img { display: block; width: 100%; height: auto; }
+  .show-hero-image { min-height: 0; aspect-ratio: 1024 / 1536; }
+  .show-hero-image picture, .show-hero-image img { display: block; width: 100%; height: 100%; }
+  .show-hero-image img { object-fit: cover; }
   .home-agenda { padding: 60px 20px; }
   .home-section-heading, .show-invite { align-items: flex-start; flex-direction: column; }
   .show-invite { padding: 50px 24px; }
@@ -7664,11 +7665,11 @@ body[data-page="home"] .schedule-card strong, body[data-page="eventos"] .schedul
 }
 
 @media (min-width: 761px) {
-  .show-hero { position: relative; display: block; min-height: 0; overflow: hidden; background: #102f77; }
+  .show-hero { display: flex; flex-direction: column; min-height: 0; overflow: hidden; background: #102f77; }
   .show-hero-copy { display: none; }
-  .show-hero-image { min-height: 0; overflow: hidden; }
-  .show-hero-image picture, .show-hero-image img { display: block; width: 100%; height: auto; }
-  .show-hero-image img { object-fit: contain; }
+  .show-hero-image { width: 100%; min-height: 0; aspect-ratio: 1758 / 894; overflow: hidden; }
+  .show-hero-image picture, .show-hero-image img { display: block; width: 100%; height: 100%; }
+  .show-hero-image img { object-fit: cover; }
 }
 
 .show-actions-stacked { display:flex; flex-direction:column; align-items:center; width:100%; gap:12px; }
@@ -7678,6 +7679,6 @@ body[data-page="home"] .schedule-card strong, body[data-page="eventos"] .schedul
 .show-actions-stacked .show-button-arrow { justify-self:end; }
 @media(max-width:760px){ .show-actions-stacked .show-button { width:80vw; max-width:none; } }
 @media (min-width: 761px) {
-  .show-actions-stacked { position: absolute; right: 0; bottom: 26px; left: 0; z-index: 1; width:100%; margin:0; padding:0 20px; }
+  .show-actions-stacked { position: static; width:100%; margin:0; padding:24px 20px 28px; }
   .show-actions-stacked .show-button { width:min(42vw, 520px); }
 }
