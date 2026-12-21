@@ -30,7 +30,6 @@ import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.MediaController;
-import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 import android.widget.VideoView;
@@ -103,6 +102,7 @@ public class MainActivity extends AppCompatActivity {
     private final Set<String> thumbnailAttempted = ConcurrentHashMap.newKeySet();
     private final java.util.concurrent.ConcurrentMap<String, JSONObject> pendingCaptures = new ConcurrentHashMap<>();
     private final java.util.concurrent.ConcurrentMap<String, JSONObject> localCaptureItems = new ConcurrentHashMap<>();
+    private final java.util.concurrent.ConcurrentMap<String, TextView> uploadProgressViews = new ConcurrentHashMap<>();
     private GalleryAdapter activeGalleryAdapter;
     private final Runnable timerTick = new Runnable() {
         @Override public void run() {
@@ -261,7 +261,7 @@ public class MainActivity extends AppCompatActivity {
 
     private void takePhoto() {
         if (imageCapture == null) return;
-        File file = new File(getCacheDir(), "cloudcam-" + System.currentTimeMillis() + ".jpg");
+        File file = newPendingCaptureFile(".jpg");
         imageCapture.takePicture(new ImageCapture.OutputFileOptions.Builder(file).build(), ContextCompat.getMainExecutor(this), new ImageCapture.OnImageSavedCallback() {
             @Override public void onImageSaved(ImageCapture.OutputFileResults result) { upload(file, "image/jpeg"); }
             @Override public void onError(ImageCaptureException error) { showStatus("Falha ao capturar a foto."); }
@@ -274,7 +274,7 @@ public class MainActivity extends AppCompatActivity {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             permissionRequest.launch(new String[]{Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO}); return;
         }
-        File file = new File(getCacheDir(), "cloudcam-" + System.currentTimeMillis() + ".mp4");
+        File file = newPendingCaptureFile(".mp4");
         FileOutputOptions output = new FileOutputOptions.Builder(file).build();
         PendingRecording pending = videoCapture.getOutput().prepareRecording(this, output).withAudioEnabled();
         activeRecording = pending.start(ContextCompat.getMainExecutor(this), event -> {
@@ -303,6 +303,27 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
+    private File newPendingCaptureFile(String extension) {
+        File directory = new File(getFilesDir(), "cloudcam-pending");
+        if (!directory.exists()) directory.mkdirs();
+        return new File(directory, "cloudcam-" + System.currentTimeMillis() + extension);
+    }
+
+    private File findPendingMediaFile(String captureId) {
+        File[] files = new File(getFilesDir(), "cloudcam-pending").listFiles();
+        if (files != null) for (File file : files) if (file.isFile() && stableCaptureId(file).equals(captureId)) return file;
+        files = getCacheDir().listFiles();
+        if (files != null) for (File file : files) if (file.isFile() && stableCaptureId(file).equals(captureId)) return file;
+        return null;
+    }
+
+    private File localMediaFile(JSONObject item) {
+        String path = item.optString("localPath", "");
+        File file = path.isEmpty() ? null : new File(path);
+        if (file != null && file.isFile()) return file;
+        return findPendingMediaFile(item.optString("id", ""));
+    }
+
     private void upload(File file, String type) {
         upload(file, type, 0);
     }
@@ -320,6 +341,8 @@ public class MainActivity extends AppCompatActivity {
                 pending.put("title", type.startsWith("video/") ? "Vídeo" : "Foto");
                 pending.put("mimeType", type);
                 pending.put("uploading", true);
+                pending.put("uploadPercent", 0);
+                pending.put("localPath", file.getAbsolutePath());
                 localCaptureItems.put(captureId, pending);
                 pendingCaptures.put(captureId, pending);
                 saveLocalCaptureManifest();
@@ -329,7 +352,9 @@ public class MainActivity extends AppCompatActivity {
                 JSONObject withPreview = uploadCapturePreview(captureId);
                 if (withPreview != null) completed = withPreview;
                 completed.put("uploading", false);
+                completed.put("uploadPercent", 100);
                 completed.put("localThumbnail", true);
+                completed.put("localPath", "");
                 localCaptureItems.put(captureId, completed);
                 saveLocalCaptureManifest();
                 file.delete();
@@ -339,7 +364,7 @@ public class MainActivity extends AppCompatActivity {
             } catch (Exception ignored) {
                 JSONObject failed = localCaptureItems.get(captureId);
                 if (failed != null) {
-                    try { failed.put("uploading", false); localCaptureItems.put(captureId, failed); saveLocalCaptureManifest(); } catch (Exception ignoredJson) {}
+                    try { failed.put("uploading", false); failed.put("localPath", file.getAbsolutePath()); localCaptureItems.put(captureId, failed); saveLocalCaptureManifest(); } catch (Exception ignoredJson) {}
                 }
                 pendingCaptures.remove(captureId);
                 main.post(() -> { if (failed != null) addOrReplaceCaptureInOpenGallery(failed); });
@@ -350,6 +375,23 @@ public class MainActivity extends AppCompatActivity {
     private String stableCaptureId(File file) {
         byte[] name = (getPackageName() + ":" + file.getName()).getBytes(java.nio.charset.StandardCharsets.UTF_8);
         return java.util.UUID.nameUUIDFromBytes(name).toString();
+    }
+
+    private void updateUploadProgress(String captureId, int percent) {
+        JSONObject item = localCaptureItems.get(captureId);
+        if (item == null) return;
+        int bounded = Math.max(0, Math.min(100, percent));
+        try {
+            item.put("uploadPercent", bounded);
+            item.put("uploading", true);
+            localCaptureItems.put(captureId, item);
+            pendingCaptures.put(captureId, item);
+        } catch (Exception ignored) {}
+        main.post(() -> {
+            TextView progress = uploadProgressViews.get(captureId);
+            if (progress != null) progress.setText(bounded + "%");
+        });
+        if (bounded == 0 || bounded == 100 || bounded % 5 == 0) saveLocalCaptureManifest();
     }
 
     private synchronized void saveLocalCaptureManifest() {
@@ -415,7 +457,25 @@ public class MainActivity extends AppCompatActivity {
         connection.setRequestProperty("X-Capture-Title", mimeType.startsWith("video/") ? "Vídeo" : "Foto");
         connection.setRequestProperty("X-Capture-Created-At", java.time.Instant.now().toString());
         connection.setRequestProperty("X-Capture-Duration-Ms", String.valueOf(durationMs));
-        try (OutputStream output = connection.getOutputStream()) { Files.copy(file.toPath(), output); }
+        try (InputStream input = Files.newInputStream(file.toPath()); OutputStream output = connection.getOutputStream()) {
+            byte[] buffer = new byte[128 * 1024];
+            long sent = 0;
+            int lastPercent = -1;
+            long lastUpdateAt = 0;
+            int count;
+            while ((count = input.read(buffer)) != -1) {
+                output.write(buffer, 0, count);
+                sent += count;
+                int percent = (int) Math.min(100, sent * 100 / Math.max(1, file.length()));
+                long now = System.currentTimeMillis();
+                if (percent != lastPercent && (percent == 100 || now - lastUpdateAt >= 250)) {
+                    updateUploadProgress(captureId, percent);
+                    lastPercent = percent;
+                    lastUpdateAt = now;
+                }
+            }
+            output.flush();
+        }
         int code = connection.getResponseCode();
         java.io.InputStream stream = code < 400 ? connection.getInputStream() : connection.getErrorStream();
         StringBuilder response = new StringBuilder();
@@ -551,8 +611,13 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void retryPendingUploads() {
-        File[] pending = getCacheDir().listFiles((directory, name) -> name.startsWith("cloudcam-") && (name.endsWith(".jpg") || name.endsWith(".mp4")));
-        if (pending == null || pending.length == 0) return;
+        java.util.ArrayList<File> pendingFiles = new java.util.ArrayList<>();
+        File privateDirectory = new File(getFilesDir(), "cloudcam-pending");
+        File[] privateFiles = privateDirectory.listFiles((directory, name) -> name.startsWith("cloudcam-") && (name.endsWith(".jpg") || name.endsWith(".mp4")));
+        File[] legacyFiles = getCacheDir().listFiles((directory, name) -> name.startsWith("cloudcam-") && (name.endsWith(".jpg") || name.endsWith(".mp4")));
+        if (privateFiles != null) java.util.Collections.addAll(pendingFiles, privateFiles);
+        if (legacyFiles != null) java.util.Collections.addAll(pendingFiles, legacyFiles);
+        if (pendingFiles.isEmpty()) return;
         io.execute(() -> {
             java.util.HashMap<String, JSONObject> remote = new java.util.HashMap<>();
             try {
@@ -563,7 +628,7 @@ public class MainActivity extends AppCompatActivity {
                     if (item != null) remote.put(item.optString("id"), item);
                 }
             } catch (Exception ignored) {}
-            for (File file : pending) {
+            for (File file : pendingFiles) {
                 String id = stableCaptureId(file);
                 JSONObject saved = remote.get(id);
                 if (saved != null) {
@@ -571,6 +636,8 @@ public class MainActivity extends AppCompatActivity {
                         JSONObject withPreview = uploadCapturePreview(id);
                         if (withPreview != null) saved = withPreview;
                         saved.put("uploading", false);
+                        saved.put("uploadPercent", 100);
+                        saved.put("localPath", "");
                         localCaptureItems.put(id, saved);
                         saveLocalCaptureManifest();
                         pendingCaptures.remove(id);
@@ -615,8 +682,12 @@ public class MainActivity extends AppCompatActivity {
                         if (!remote.optString("previewUrl").isEmpty()) local.put("previewUrl", remote.optString("previewUrl"));
                         if (!remote.optString("mediaUrl").isEmpty()) local.put("mediaUrl", remote.optString("mediaUrl"));
                         local.put("uploading", false);
+                        local.put("uploadPercent", 100);
+                        local.put("localPath", "");
                         localCaptureItems.put(id, local);
                         pendingCaptures.remove(id);
+                        File localMedia = findPendingMediaFile(id);
+                        if (localMedia != null) localMedia.delete();
                     }
                 }
                 saveLocalCaptureManifest();
@@ -636,7 +707,12 @@ public class MainActivity extends AppCompatActivity {
                     }
                 }
                 org.json.JSONArray mergedItems = new org.json.JSONArray();
-                for (JSONObject item : combined.values()) mergedItems.put(item);
+                for (JSONObject item : combined.values()) {
+                    File localThumb = thumbnailFile(item.optString("id", ""));
+                    File localMedia = localMediaFile(item);
+                    boolean hasPreview = !item.optString("previewUrl", item.optString("previewRemoteUrl", "")).isEmpty();
+                    if (localThumb.isFile() || localMedia != null || hasPreview) mergedItems.put(item);
+                }
                 if (mergedItems.length() == 0) { main.post(() -> Toast.makeText(this, "Sua nuvem ainda está vazia.", Toast.LENGTH_SHORT).show()); return; }
                 main.post(() -> {
                     LinearLayout page = new LinearLayout(this);
@@ -663,7 +739,10 @@ public class MainActivity extends AppCompatActivity {
                     page.addView(grid, new LinearLayout.LayoutParams(-1, 0, 1));
                     AlertDialog dialog = new AlertDialog.Builder(this).setView(page).create();
                     close.setOnClickListener(v -> dialog.dismiss());
-                    dialog.setOnDismissListener(ignored -> { if (activeGalleryAdapter == adapter) activeGalleryAdapter = null; });
+                    dialog.setOnDismissListener(ignored -> {
+                        if (activeGalleryAdapter == adapter) activeGalleryAdapter = null;
+                        uploadProgressViews.clear();
+                    });
                     grid.setOnItemClickListener((parent, view, position, id) -> {
                         try { dialog.dismiss(); openGalleryViewer(mergedItems, position); }
                         catch (Exception ignored) { Toast.makeText(this, "Não consegui abrir essa captura.", Toast.LENGTH_SHORT).show(); }
@@ -705,21 +784,14 @@ public class MainActivity extends AppCompatActivity {
             }
             tile.addView(image, new FrameLayout.LayoutParams(-1, -1));
             if (video && (pendingCaptures.containsKey(captureId) || item.optBoolean("uploading"))) {
-                FrameLayout progressBadge = new FrameLayout(MainActivity.this);
-                progressBadge.setBackgroundColor(0xaa080a0e);
-                ProgressBar ring = new ProgressBar(MainActivity.this, null, android.R.attr.progressBarStyleSmall);
-                ring.setIndeterminate(true);
-                ring.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(Color.WHITE));
-                FrameLayout.LayoutParams ringParams = new FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER);
-                progressBadge.addView(ring, ringParams);
-                ImageView cloud = new ImageView(MainActivity.this);
-                cloud.setImageResource(R.drawable.ic_cloud_white);
-                cloud.setContentDescription("Enviando para a nuvem");
-                cloud.setPadding(dp(7), dp(7), dp(7), dp(7));
-                progressBadge.addView(cloud, new FrameLayout.LayoutParams(dp(28), dp(28), Gravity.CENTER));
-                FrameLayout.LayoutParams badgeParams = new FrameLayout.LayoutParams(dp(40), dp(40), Gravity.TOP | Gravity.END);
-                badgeParams.setMargins(0, dp(5), dp(5), 0);
-                tile.addView(progressBadge, badgeParams);
+                int percent = item.optInt("uploadPercent", 0);
+                TextView progress = text(percent + "%", 13, Color.WHITE);
+                progress.setTypeface(null, 1);
+                progress.setShadowLayer(dp(4), 0, dp(1), Color.BLACK);
+                FrameLayout.LayoutParams progressParams = new FrameLayout.LayoutParams(dp(56), dp(30), Gravity.TOP | Gravity.END);
+                progressParams.setMargins(0, dp(4), dp(4), 0);
+                tile.addView(progress, progressParams);
+                uploadProgressViews.put(captureId, progress);
             }
             return tile;
         }
@@ -793,7 +865,8 @@ public class MainActivity extends AppCompatActivity {
         viewer.removeAllViews();
         viewer.setBackgroundColor(Color.BLACK);
         String route = item.optString("mediaUrl", item.optString("remoteUrl", ""));
-        if (route.isEmpty()) { Toast.makeText(this, "Essa captura não tem um endereço de mídia disponível.", Toast.LENGTH_SHORT).show(); dialog.dismiss(); return; }
+        File localMedia = localMediaFile(item);
+        if (route.isEmpty() && localMedia == null) { Toast.makeText(this, "Essa captura não tem um endereço de mídia disponível.", Toast.LENGTH_SHORT).show(); dialog.dismiss(); return; }
         if (item.optString("kind", "photo").equals("video")) {
             VideoView video = new VideoView(this);
             video.setBackgroundColor(Color.BLACK);
@@ -801,7 +874,8 @@ public class MainActivity extends AppCompatActivity {
             MediaController controls = new MediaController(this);
             controls.setAnchorView(video);
             video.setMediaController(controls);
-            video.setVideoURI(privateMediaUri(route));
+            if (localMedia != null) video.setVideoPath(localMedia.getAbsolutePath());
+            else video.setVideoURI(privateMediaUri(route));
             video.setOnPreparedListener(player -> video.start());
             video.setOnErrorListener((MediaPlayer player, int what, int extra) -> {
                 Toast.makeText(this, "Não foi possível reproduzir esse vídeo. Verifique a conexão e tente de novo.", Toast.LENGTH_LONG).show();
@@ -814,7 +888,7 @@ public class MainActivity extends AppCompatActivity {
             viewer.addView(photo, new FrameLayout.LayoutParams(-1, -1));
             io.execute(() -> {
                 try {
-                    byte[] bytes = downloadPrivateBytes(route, 40 * 1024 * 1024);
+                    byte[] bytes = localMedia != null ? Files.readAllBytes(localMedia.toPath()) : downloadPrivateBytes(route, 40 * 1024 * 1024);
                     BitmapFactory.Options bounds = new BitmapFactory.Options(); bounds.inJustDecodeBounds = true;
                     BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
                     int target = Math.max(getResources().getDisplayMetrics().widthPixels, getResources().getDisplayMetrics().heightPixels) * 2;
