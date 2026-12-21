@@ -367,6 +367,50 @@
     .hero .primary{margin-top:30px}
     .screen:not(.hero) .screen-inner{padding-top:6px;padding-bottom:10px}
   }
+
+  .screen,.screen.dark{
+    isolation:isolate;
+    color:#fff;
+    background:linear-gradient(155deg,#07152f 0%,#09234b 48%,#040d20 100%);
+  }
+  .screen::before{
+    content:"";
+    position:fixed;
+    z-index:0;
+    inset:-24%;
+    pointer-events:none;
+    opacity:.78;
+    background:
+      radial-gradient(ellipse 20% 72% at 12% 0%,rgba(26,132,255,.34),transparent 72%),
+      radial-gradient(ellipse 18% 70% at 86% 4%,rgba(19,100,226,.32),transparent 74%),
+      linear-gradient(112deg,transparent 34%,rgba(50,160,255,.15) 39%,rgba(50,160,255,.03) 44%,transparent 49%),
+      linear-gradient(72deg,transparent 55%,rgba(255,202,69,.09) 59%,transparent 64%);
+    filter:blur(16px);
+    transform:translate3d(-3%,0,0) rotate(-2deg);
+    animation:cinematicLightPass 16s ease-in-out infinite alternate;
+  }
+  .screen-inner{position:relative;z-index:1}
+  .screen h1,.screen .choice-title,.screen .capacity{color:#fff}
+  .screen .sub{color:#d9e7ff}
+  .screen .step-label{color:#b9cbea}
+  .screen .proposal-kicker{color:var(--gold)}
+  .screen .logo small{color:#d3e4ff}
+  .screen .logo .printy{color:#fff;text-shadow:0 4px 0 #1557a5,0 0 30px rgba(68,158,255,.35)}
+  .screen .event-field-wrap label,.screen .contract-field{color:#f4f7ff}
+  .screen .back-button{color:#d3e4ff}
+  .screen .cap{color:#bac9e1}
+  .screen .cap.selected{color:#fff}
+  .screen .cap.selected b{background:var(--gold);box-shadow:0 0 0 5px rgba(255,202,69,.2)}
+  .screen .progress i{background:rgba(255,255,255,.08);border-color:rgba(202,220,255,.42)}
+  .screen .progress i.on{background:var(--gold);border-color:var(--gold);box-shadow:0 0 0 3px rgba(255,202,69,.16)}
+  .screen .progress span{background:rgba(202,220,255,.36)}
+  .screen .route-status{color:#ffd9d4}
+  .hero .blob{filter:blur(28px);opacity:.32}
+  @keyframes cinematicLightPass{
+    0%{transform:translate3d(-5%,0,0) rotate(-3deg);opacity:.58}
+    100%{transform:translate3d(5%,1%,0) rotate(3deg);opacity:.92}
+  }
+  @media(prefers-reduced-motion:reduce){.screen::before{animation:none;transform:none}}
 </style>
 </head>
 <body>
