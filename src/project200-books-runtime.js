@@ -200,10 +200,10 @@ function pageCharacters(value) {
   return Array.from(String(value || "")).length;
 }
 
-function normalizePageContent(value) {
+function normalizePageContent(value, maxCharacters = 1800) {
   let content = String(value || "").replace(/\r\n?/g, "\n").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim();
-  if (pageCharacters(content) <= 1800) return content;
-  const chars = Array.from(content).slice(0, 1800).join("");
+  if (pageCharacters(content) <= maxCharacters) return content;
+  const chars = Array.from(content).slice(0, maxCharacters).join("");
   const boundary = Math.max(chars.lastIndexOf("."), chars.lastIndexOf("!"), chars.lastIndexOf("?"), chars.lastIndexOf("…"));
   return boundary >= 1499 ? chars.slice(0, boundary + 1).trim() : content;
 }
@@ -225,7 +225,7 @@ function buildPagesSchema(count) {
           properties: {
             pageNumber: { type: "integer" },
             title: { type: "string", minLength: 0, maxLength: 140 },
-            content: { type: "string", minLength: 1500, maxLength: 1800 }
+            content: { type: "string", minLength: 1500, maxLength: 2160 }
           }
         }
       }
@@ -256,12 +256,12 @@ async function generatePageChunk(apiKey, book, plan, startPage, count, previousT
           usesNeutralLiteraryStyle(book)
             ? "Você é Luna e está produzindo, sem estilo próprio, as páginas solicitadas pelo usuário em português do Brasil."
             : "Você é Luna e está escrevendo as páginas finais de um livro original em português do Brasil.",
-          "Cada página deve conter rigorosamente entre 1500 e 1800 caracteres, contando espaços.",
+          "Cada página deve ter como alvo entre 1500 e 1800 caracteres, contando espaços. Só a última página de cada capítulo pode passar de 1800, chegando no máximo a 2160 caracteres (20% a mais), e somente quando isso for necessário para concluir uma frase e fechar o capítulo. Evite usar essa margem quando o capítulo já puder terminar com clareza dentro de 1800 caracteres.",
           usesNeutralLiteraryStyle(book)
             ? "Escreva o conteúdo no formato determinado pelo usuário, sem notas editoriais, sem markdown e sem citar IA ou prompt."
             : "Escreva prosa literária completa, sem notas editoriais, sem markdown e sem citar IA ou prompt.",
           "Mantenha continuidade exata de personagens, fatos, voz, tempo verbal e atmosfera.",
-          "Cada página precisa terminar ao fim de uma frase completa; nunca corte uma frase para caber no limite de caracteres.",
+          "Não termine uma página nem um capítulo no meio de uma frase. Na última página do capítulo, use a margem extra de até 2160 caracteres somente se precisar completar a ideia e a frase.",
           usesNeutralLiteraryStyle(book)
             ? "Faça cada página avançar exatamente o conteúdo pedido, sem acrescentar floreios ou convenções não solicitadas."
             : "Não resuma acontecimentos apenas para correr. Faça cada página avançar a narrativa ou argumento.",
@@ -281,7 +281,7 @@ async function generatePageChunk(apiKey, book, plan, startPage, count, previousT
           `Capítulos ativos: ${JSON.stringify(chapterContext)}`,
           `Escreva exatamente as páginas ${pageNumbers.join(", ")}.`,
           previousTail ? `Trecho final da página anterior como contexto de continuidade: ${previousTail}. Use-o para manter fatos e voz; não continue uma frase interrompida. Sempre que começar um capítulo novo, abra uma ideia ou cena nova com frase completa.` : "Esta é a abertura do livro.",
-          attempt > 1 ? `Tentativa de correção ${attempt}: respeite a faixa de 1500 a 1800 caracteres, termine cada página em uma frase completa e comece cada capítulo sem continuar a frase anterior.` : ""
+          attempt > 1 ? `Tentativa de correção ${attempt}: mantenha páginas comuns entre 1500 e 1800 caracteres. Só a página final de um capítulo pode ter até 2160 caracteres se precisar concluir a ideia. Não corte frases nem deixe o capítulo terminar abruptamente.` : ""
         ].filter(Boolean).join("\n"),
         maxOutputTokens: Math.max(5000, count * 2600),
         safetyId: book.authorUserId
@@ -289,10 +289,10 @@ async function generatePageChunk(apiKey, book, plan, startPage, count, previousT
       const pages = (Array.isArray(result?.pages) ? result.pages : []).map((page, index) => ({
         pageNumber: pageNumbers[index],
         title: (() => { const chapter = chapterForPage(plan, pageNumbers[index]); return pageNumbers[index] === chapter?.startPage ? String(chapter?.title || page?.title || `Capítulo ${plan.chapters.indexOf(chapter) + 1}`).trim().slice(0, 140) : ""; })(),
-        content: normalizePageContent(page?.content)
+        content: normalizePageContent(page?.content, pageNumbers[index] === chapterForPage(plan, pageNumbers[index])?.endPage ? 2160 : 1800)
       }));
       if (pages.length !== count) throw new Error("Luna devolveu uma quantidade incorreta de páginas.");
-      const invalid = pages.find((page) => pageCharacters(page.content) < 1500 || pageCharacters(page.content) > 1800);
+      const invalid = pages.find((page) => pageCharacters(page.content) < 1500 || pageCharacters(page.content) > (page.pageNumber === chapterForPage(plan, page.pageNumber)?.endPage ? 2160 : 1800));
       if (invalid) throw new Error(`A página ${invalid.pageNumber} ficou com ${pageCharacters(invalid.content)} caracteres.`);
       return pages;
     } catch (error) {
