@@ -229,11 +229,9 @@
 
   function bookCardMarkup(book) {
     const pending = book.status !== "ready";
-    const downloaded = isOfflineDownloaded("book", book.id);
     const categories = Array.isArray(book.categories) ? book.categories : [];
     return `<article class="book-card">
       <button class="book-card-open" type="button" data-book-id="${escapeHtml(book.id)}" aria-label="${escapeHtml(book.title)}, um livro de ${escapeHtml(book.authorName)}" ${pending ? 'data-book-pending="true"' : ""}>${bookCoverMarkup(book, "book-card-cover")}</button>
-      ${pending ? "" : `<button class="book-download-button${downloaded ? " is-downloaded" : ""}" type="button" data-download-book-id="${escapeHtml(book.id)}" aria-label="${downloaded ? `${escapeHtml(book.title)} disponível offline` : `Baixar ${escapeHtml(book.title)} para ler offline`}" title="${downloaded ? "Disponível offline" : "Baixar para ler offline"}">${downloadIconMarkup(downloaded)}</button>`}
       <div class="book-card-info"><strong class="book-card-title">${escapeHtml(book.title)}</strong><span class="book-card-author">${escapeHtml(book.authorName)}</span>${categories.length ? `<div class="book-card-categories">${categories.map((category) => `<span>${escapeHtml(category)}</span>`).join("")}</div>` : ""}${pending ? `<span class="book-card-state">${escapeHtml(book.feedback || "Luna está escrevendo...")}</span>` : ""}</div>
     </article>`;
   }
@@ -263,8 +261,7 @@
     const visible = state.booksView === "home" && !state.activeBookCategory && !state.bookSearch ? source.slice(0, 6) : source;
     const emptyMessage = isMineView ? "Seus livros aparecerão aqui. Use Criar livro para começar." : "Nenhum livro encontrado nesta seleção.";
     const showBible = state.booksView === "home" && !state.activeBookCategory && !state.bookSearch;
-    const bibleDownloaded = isOfflineDownloaded("bible");
-    const bibleCard = showBible ? `<article class="book-card bible-book-card"><button class="book-card-open" type="button" data-open-bible aria-label="Bíblia Sagrada"><span class="book-card-cover bible-book-cover"><span class="bible-book-cross">✦</span><span class="book-card-progress">66 livros</span></span></button><button class="book-download-button${bibleDownloaded ? " is-downloaded" : ""}" type="button" data-download-bible aria-label="${bibleDownloaded ? "Bíblia disponível offline" : "Baixar Bíblia para ler offline"}" title="${bibleDownloaded ? "Disponível offline" : "Baixar para ler offline"}">${downloadIconMarkup(bibleDownloaded)}</button><div class="book-card-info"><strong class="book-card-title">Bíblia Sagrada</strong><span class="book-card-author">Leitura completa</span></div></article>` : "";
+    const bibleCard = showBible ? `<article class="book-card bible-book-card"><button class="book-card-open" type="button" data-open-bible aria-label="Bíblia Sagrada"><span class="book-card-cover bible-book-cover"><span class="bible-book-cross">✦</span><span class="book-card-progress">66 livros</span></span></button><div class="book-card-info"><strong class="book-card-title">Bíblia Sagrada</strong><span class="book-card-author">Leitura completa</span></div></article>` : "";
     grid.innerHTML = bibleCard + visible.map(bookCardMarkup).join("") || `<div class="books-empty">${emptyMessage}</div>`;
     document.querySelector(".books-points-section")?.toggleAttribute("hidden", isMineView);
     void hydrateOfflineCoverImages();

@@ -105,7 +105,7 @@ export async function ensureProject200BooksSchema() {
 
 export async function createProject200Book(userId, payload = {}) {
   await ensureProject200BooksSchema();
-  const title = String(payload.title || "").replace(/\s+/gu, " ").trim().slice(0, 140);
+  const title = String(payload.title || "").replace(/\s+/gu, " ").trim();
   const authorName = String(payload.authorName || "").replace(/\s+/gu, " ").trim().slice(0, 120);
   const categories = [...new Set((Array.isArray(payload.categories) ? payload.categories : [])
     .map((item) => String(item || "").replace(/\s+/gu, " ").trim())
@@ -116,6 +116,7 @@ export async function createProject200Book(userId, payload = {}) {
   const coverStyle = String(payload.coverStyle || "Editorial cinematografica").replace(/\s+/gu, " ").trim().slice(0, 120) || "Editorial cinematografica";
   const contextPrompt = String(payload.contextPrompt || "").trim().slice(0, 30000);
   if (title.length < 2) throw new Error("Dê um título para o livro.");
+  if (title.length > 20) throw new Error("O título pode ter no máximo 20 caracteres.");
   if (!authorName) throw new Error("Informe o nome do autor.");
   if (!categories.length) throw new Error("Escolha pelo menos uma categoria para o livro.");
   if (contextPrompt.length < 20) throw new Error("Conte um pouco mais sobre o livro no contexto criativo.");

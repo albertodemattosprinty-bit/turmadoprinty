@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="/200/onboarding.css?v=20260801-privacy-v1" />
   <link rel="stylesheet" href="/200/quality.css?v=20260906-1" />
   <link rel="stylesheet" href="/200/books.css?v=20260919-reading-rhythm-v2" />
-  <link rel="stylesheet" href="/200/books-redesign.css?v=20261221-lumen-catalog-v2" />
+  <link rel="stylesheet" href="/200/books-redesign.css?v=20261221-lumen-catalog-v3" />
   <link rel="stylesheet" href="/200/wellness.css?v=20261112-muscle-blue-recovery-v1" />
   <link rel="stylesheet" href="/200/wellness-pack.css?v=20261125-make-workout-today-v1" />
   <link rel="stylesheet" href="/200/performance.css?v=20260906-scroll-v1" />
@@ -770,7 +770,7 @@
         <header class="books-header"><button class="books-icon-button" type="button" id="closeBookCreate" aria-label="Voltar para a biblioteca"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg></button><h1>Novo livro</h1><span></span></header>
         <form class="book-create-form" id="bookCreateForm">
           <div class="book-create-intro"><h2>Escreva com Luna</h2><p>Você define a ideia. Luna planeja, cria de 1 a 200 páginas e publica o livro completo na biblioteca geral.</p></div>
-          <label class="book-field"><span>Título</span><input id="bookTitleInput" type="text" maxlength="140" autocomplete="off" placeholder="Título do livro" required /></label>
+          <label class="book-field"><span>Título (até 20 caracteres)</span><input id="bookTitleInput" type="text" maxlength="20" autocomplete="off" placeholder="Título do livro" required /></label>
           <label class="book-field"><span>Nome do autor</span><input id="bookAuthorNameInput" type="text" maxlength="120" autocomplete="name" placeholder="Como deve aparecer no livro" required /></label>
           <fieldset class="book-field book-category-field"><legend>Categorias do livro</legend><small class="book-field-help">Escolha uma ou mais categorias para ajudar as pessoas a encontrar seu livro.</small><div class="book-category-choices" id="bookCategoryChoices"></div></fieldset>
           <div class="book-field"><span>Estilo literário</span><div class="book-style-grid" role="group" aria-label="Estilos literários">
@@ -2459,7 +2459,7 @@
   <script type="module" src="/200/habit-store.js?v=20261008-v3"></script>
   <script type="module" src="/200/projects.js?v=20261009-continuous-task-voice-v1"></script>
   <script type="module" src="/200/wellness.js?v=20261125-rir-confirm-close-v1"></script>
-  <script src="/200/books.js?v=20261221-lumen-catalog-v1"></script>
+  <script src="/200/books.js?v=20261221-lumen-catalog-v3"></script>
   <script src="/200/life-capture.js?v=0.81-gallery-inline-v1"></script>
   <script src="/200/front-texts.js?v=20260908-readonly-v1"></script>
 </body>
