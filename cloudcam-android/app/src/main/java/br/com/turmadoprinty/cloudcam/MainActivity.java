@@ -102,6 +102,7 @@ public class MainActivity extends AppCompatActivity {
     private final Set<String> thumbnailJobs = ConcurrentHashMap.newKeySet();
     private final Set<String> thumbnailAttempted = ConcurrentHashMap.newKeySet();
     private final java.util.concurrent.ConcurrentMap<String, JSONObject> pendingCaptures = new ConcurrentHashMap<>();
+    private final java.util.concurrent.ConcurrentMap<String, JSONObject> localCaptureItems = new ConcurrentHashMap<>();
     private GalleryAdapter activeGalleryAdapter;
     private final Runnable timerTick = new Runnable() {
         @Override public void run() {
@@ -115,6 +116,7 @@ public class MainActivity extends AppCompatActivity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        loadLocalCaptureManifest();
         getWindow().setStatusBarColor(Color.BLACK);
         getWindow().setNavigationBarColor(Color.BLACK);
         token = getPreferences(MODE_PRIVATE).getString("cloudcam_token", "");
@@ -302,52 +304,97 @@ public class MainActivity extends AppCompatActivity {
 
     private void upload(File file, String type, long durationMs) {
         io.execute(() -> {
-            String captureId = java.util.UUID.randomUUID().toString();
+            String captureId = stableCaptureId(file);
             try {
                 if (type.startsWith("video/") && durationMs > MAX_VIDEO_DURATION_MS) throw new Exception("Cada vídeo pode ter no máximo 15 minutos.");
-                createLocalThumbnail(file, type, captureId);
-                JSONObject pending = new JSONObject();
+                JSONObject item = localCaptureItems.get(captureId);
+                if (item == null || !thumbnailFile(captureId).isFile()) createLocalThumbnail(file, type, captureId);
+                JSONObject pending = item == null ? new JSONObject() : new JSONObject(item.toString());
                 pending.put("id", captureId);
                 pending.put("kind", type.startsWith("video/") ? "video" : "photo");
-                pending.put("title", type.startsWith("video/") ? "Vídeo enviando" : "Foto enviando");
+                pending.put("title", type.startsWith("video/") ? "Vídeo" : "Foto");
                 pending.put("mimeType", type);
+                pending.put("uploading", true);
+                localCaptureItems.put(captureId, pending);
                 pendingCaptures.put(captureId, pending);
-                main.post(() -> addPendingCaptureToOpenGallery(pending));
-                uploadCaptureStream(file, type, durationMs, captureId);
+                saveLocalCaptureManifest();
+                main.post(() -> addOrReplaceCaptureInOpenGallery(pending));
+                JSONObject completed = uploadCaptureStream(file, type, durationMs, captureId);
+                if (completed == null) throw new Exception("O servidor nao confirmou a captura.");
+                JSONObject withPreview = uploadCapturePreview(captureId);
+                if (withPreview != null) completed = withPreview;
+                completed.put("uploading", false);
+                completed.put("localThumbnail", true);
+                localCaptureItems.put(captureId, completed);
+                saveLocalCaptureManifest();
                 file.delete();
                 pendingCaptures.remove(captureId);
-                pending.put("title", type.startsWith("video/") ? "Vídeo" : "Foto");
-                main.post(() -> { if (activeGalleryAdapter != null) activeGalleryAdapter.notifyDataSetChanged(); });
+                final JSONObject finalCapture = completed;
+                main.post(() -> addOrReplaceCaptureInOpenGallery(finalCapture));
             } catch (Exception ignored) {
+                JSONObject failed = localCaptureItems.get(captureId);
+                if (failed != null) {
+                    try { failed.put("uploading", false); localCaptureItems.put(captureId, failed); saveLocalCaptureManifest(); } catch (Exception ignoredJson) {}
+                }
                 pendingCaptures.remove(captureId);
-                main.post(() -> removePendingCaptureFromOpenGallery(captureId));
+                main.post(() -> { if (failed != null) addOrReplaceCaptureInOpenGallery(failed); });
             }
         });
     }
 
-    private void addPendingCaptureToOpenGallery(JSONObject pending) {
+    private String stableCaptureId(File file) {
+        byte[] name = (getPackageName() + ":" + file.getName()).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        return java.util.UUID.nameUUIDFromBytes(name).toString();
+    }
+
+    private synchronized void saveLocalCaptureManifest() {
+        org.json.JSONArray saved = new org.json.JSONArray();
+        for (JSONObject item : localCaptureItems.values()) saved.put(item);
+        File manifest = new File(getFilesDir(), "cloudcam-captures.json");
+        File temporary = new File(getFilesDir(), "cloudcam-captures.json.tmp");
+        try (FileOutputStream output = new FileOutputStream(temporary)) {
+            output.write(saved.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            output.flush();
+            try {
+                Files.move(temporary.toPath(), manifest.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+            } catch (Exception atomicMoveUnavailable) {
+                Files.move(temporary.toPath(), manifest.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
+        } catch (Exception ignored) { temporary.delete(); }
+    }
+
+    private void loadLocalCaptureManifest() {
+        File manifest = new File(getFilesDir(), "cloudcam-captures.json");
+        if (!manifest.isFile()) return;
+        try {
+            byte[] bytes = Files.readAllBytes(manifest.toPath());
+            org.json.JSONArray saved = new org.json.JSONArray(new String(bytes, java.nio.charset.StandardCharsets.UTF_8));
+            for (int i = 0; i < saved.length(); i++) {
+                JSONObject item = saved.optJSONObject(i);
+                if (item != null && !item.optString("id").isEmpty()) {
+                    localCaptureItems.put(item.optString("id"), item);
+                    if (item.optBoolean("uploading")) pendingCaptures.put(item.optString("id"), item);
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void addOrReplaceCaptureInOpenGallery(JSONObject capture) {
         if (activeGalleryAdapter == null) return;
         org.json.JSONArray items = activeGalleryAdapter.items;
         for (int i = 0; i < items.length(); i++) {
-            if (pending.optString("id").equals(items.optJSONObject(i).optString("id"))) return;
+            JSONObject existing = items.optJSONObject(i);
+            if (existing != null && capture.optString("id").equals(existing.optString("id"))) {
+                try { items.put(i, capture); } catch (Exception ignored) {}
+                activeGalleryAdapter.notifyDataSetChanged();
+                return;
+            }
         }
-        items.put(pending);
+        items.put(capture);
         activeGalleryAdapter.notifyDataSetChanged();
     }
 
-    private void removePendingCaptureFromOpenGallery(String captureId) {
-        if (activeGalleryAdapter == null) return;
-        org.json.JSONArray items = activeGalleryAdapter.items;
-        org.json.JSONArray kept = new org.json.JSONArray();
-        for (int i = 0; i < items.length(); i++) {
-            JSONObject item = items.optJSONObject(i);
-            if (item != null && !captureId.equals(item.optString("id"))) kept.put(item);
-        }
-        activeGalleryAdapter.items = kept;
-        activeGalleryAdapter.notifyDataSetChanged();
-    }
-
-    private void uploadCaptureStream(File file, String mimeType, long durationMs, String captureId) throws Exception {
+    private JSONObject uploadCaptureStream(File file, String mimeType, long durationMs, String captureId) throws Exception {
         HttpURLConnection connection = (HttpURLConnection) new URL(API + "/api/200/life-captures/upload").openConnection();
         connection.setRequestMethod("POST");
         connection.setDoOutput(true);
@@ -379,16 +426,16 @@ public class MainActivity extends AppCompatActivity {
             String message = result.optString("error", "Não foi possível criptografar a captura.");
             if (message.toLowerCase(java.util.Locale.ROOT).contains("json invalido")) {
                 if (file.length() <= 8L * 1024 * 1024) {
-                    uploadCaptureLegacyJson(file, mimeType, durationMs, captureId);
-                    return;
+                    return uploadCaptureLegacyJson(file, mimeType, durationMs, captureId);
                 }
                 throw new Exception("O servidor ainda está na versão antiga para vídeos longos. A atualização do serviço do Turma do Printy é necessária para enviar vídeos de até 15 minutos.");
             }
             throw new Exception(message);
         }
+        return result.optJSONObject("capture");
     }
 
-    private void uploadCaptureLegacyJson(File file, String mimeType, long durationMs, String captureId) throws Exception {
+    private JSONObject uploadCaptureLegacyJson(File file, String mimeType, long durationMs, String captureId) throws Exception {
         byte[] bytes = Files.readAllBytes(file.toPath());
         JSONObject body = new JSONObject();
         body.put("captureId", captureId);
@@ -400,7 +447,33 @@ public class MainActivity extends AppCompatActivity {
         body.put("fileBase64", Base64.encodeToString(bytes, Base64.NO_WRAP));
         File thumbnail = thumbnailFile(captureId);
         body.put("previewBase64", thumbnail.isFile() ? Base64.encodeToString(Files.readAllBytes(thumbnail.toPath()), Base64.NO_WRAP) : "");
-        jsonRequest("/api/200/life-captures/upload", "POST", body, token);
+        return jsonRequest("/api/200/life-captures/upload", "POST", body, token).optJSONObject("capture");
+    }
+
+    private JSONObject uploadCapturePreview(String captureId) {
+        File preview = thumbnailFile(captureId);
+        if (!preview.isFile()) return null;
+        HttpURLConnection connection = null;
+        try {
+            connection = (HttpURLConnection) new URL(API + "/api/200/life-captures/" + captureId + "/preview").openConnection();
+            connection.setRequestMethod("POST");
+            connection.setDoOutput(true);
+            connection.setConnectTimeout(20000);
+            connection.setReadTimeout(30000);
+            connection.setFixedLengthStreamingMode(preview.length());
+            connection.setRequestProperty("Authorization", "Bearer " + token);
+            connection.setRequestProperty("Content-Type", "image/webp");
+            try (OutputStream output = connection.getOutputStream()) { Files.copy(preview.toPath(), output); }
+            int code = connection.getResponseCode();
+            java.io.InputStream stream = code < 400 ? connection.getInputStream() : connection.getErrorStream();
+            StringBuilder response = new StringBuilder();
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, java.nio.charset.StandardCharsets.UTF_8))) {
+                String line; while ((line = reader.readLine()) != null) response.append(line);
+            }
+            if (code < 200 || code >= 300) return null;
+            return new JSONObject(response.toString()).optJSONObject("capture");
+        } catch (Exception ignored) { return null; }
+        finally { if (connection != null) connection.disconnect(); }
     }
 
     private File thumbnailFile(String captureId) {
@@ -475,7 +548,34 @@ public class MainActivity extends AppCompatActivity {
     private void retryPendingUploads() {
         File[] pending = getCacheDir().listFiles((directory, name) -> name.startsWith("cloudcam-") && (name.endsWith(".jpg") || name.endsWith(".mp4")));
         if (pending == null || pending.length == 0) return;
-        for (File file : pending) upload(file, file.getName().endsWith(".mp4") ? "video/mp4" : "image/jpeg");
+        io.execute(() -> {
+            java.util.HashMap<String, JSONObject> remote = new java.util.HashMap<>();
+            try {
+                JSONObject response = jsonRequest("/api/200/life-captures?limit=500", "GET", null, token);
+                org.json.JSONArray captures = response.optJSONArray("captures");
+                if (captures != null) for (int i = 0; i < captures.length(); i++) {
+                    JSONObject item = captures.optJSONObject(i);
+                    if (item != null) remote.put(item.optString("id"), item);
+                }
+            } catch (Exception ignored) {}
+            for (File file : pending) {
+                String id = stableCaptureId(file);
+                JSONObject saved = remote.get(id);
+                if (saved != null) {
+                    try {
+                        JSONObject withPreview = uploadCapturePreview(id);
+                        if (withPreview != null) saved = withPreview;
+                        saved.put("uploading", false);
+                        localCaptureItems.put(id, saved);
+                        saveLocalCaptureManifest();
+                        pendingCaptures.remove(id);
+                        file.delete();
+                    } catch (Exception ignored) {}
+                } else {
+                    upload(file, file.getName().endsWith(".mp4") ? "video/mp4" : "image/jpeg");
+                }
+            }
+        });
     }
 
     private JSONObject jsonRequest(String path, String method, JSONObject body, String bearer) throws Exception {
@@ -502,9 +602,37 @@ public class MainActivity extends AppCompatActivity {
                     JSONObject remoteItem = items.optJSONObject(i);
                     if (remoteItem != null) remoteIds.add(remoteItem.optString("id"));
                 }
-                for (String id : remoteIds) pendingCaptures.remove(id);
-                for (JSONObject pending : pendingCaptures.values()) items.put(pending);
-                if (items.length() == 0) { main.post(() -> Toast.makeText(this, "Sua nuvem ainda está vazia.", Toast.LENGTH_SHORT).show()); return; }
+                for (String id : remoteIds) {
+                    JSONObject local = localCaptureItems.get(id);
+                    JSONObject remote = null;
+                    for (int i = 0; i < items.length(); i++) if (id.equals(items.optJSONObject(i).optString("id"))) { remote = items.optJSONObject(i); break; }
+                    if (local != null && remote != null) {
+                        if (!remote.optString("previewUrl").isEmpty()) local.put("previewUrl", remote.optString("previewUrl"));
+                        if (!remote.optString("mediaUrl").isEmpty()) local.put("mediaUrl", remote.optString("mediaUrl"));
+                        local.put("uploading", false);
+                        localCaptureItems.put(id, local);
+                        pendingCaptures.remove(id);
+                    }
+                }
+                saveLocalCaptureManifest();
+                java.util.LinkedHashMap<String, JSONObject> combined = new java.util.LinkedHashMap<>();
+                for (int i = 0; i < items.length(); i++) {
+                    JSONObject remote = items.optJSONObject(i);
+                    if (remote != null && !remote.optString("id").isEmpty()) combined.put(remote.optString("id"), remote);
+                }
+                for (JSONObject local : localCaptureItems.values()) {
+                    String id = local.optString("id");
+                    JSONObject remote = combined.get(id);
+                    if (remote == null) combined.put(id, local);
+                    else {
+                        if (!remote.optBoolean("localThumbnail") && local.optBoolean("localThumbnail")) remote.put("localThumbnail", true);
+                        if (local.optBoolean("uploading")) remote.put("uploading", true);
+                        if (remote.optString("previewUrl").isEmpty() && !local.optString("previewUrl").isEmpty()) remote.put("previewUrl", local.optString("previewUrl"));
+                    }
+                }
+                org.json.JSONArray mergedItems = new org.json.JSONArray();
+                for (JSONObject item : combined.values()) mergedItems.put(item);
+                if (mergedItems.length() == 0) { main.post(() -> Toast.makeText(this, "Sua nuvem ainda está vazia.", Toast.LENGTH_SHORT).show()); return; }
                 main.post(() -> {
                     LinearLayout page = new LinearLayout(this);
                     page.setOrientation(LinearLayout.VERTICAL);
@@ -524,7 +652,7 @@ public class MainActivity extends AppCompatActivity {
                     grid.setVerticalSpacing(dp(6));
                     grid.setPadding(dp(8), dp(8), dp(8), dp(20));
                     grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
-                    GalleryAdapter adapter = new GalleryAdapter(items);
+                    GalleryAdapter adapter = new GalleryAdapter(mergedItems);
                     activeGalleryAdapter = adapter;
                     grid.setAdapter(adapter);
                     page.addView(grid, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -532,7 +660,7 @@ public class MainActivity extends AppCompatActivity {
                     close.setOnClickListener(v -> dialog.dismiss());
                     dialog.setOnDismissListener(ignored -> { if (activeGalleryAdapter == adapter) activeGalleryAdapter = null; });
                     grid.setOnItemClickListener((parent, view, position, id) -> {
-                        try { dialog.dismiss(); openGalleryViewer(items, position); }
+                        try { dialog.dismiss(); openGalleryViewer(mergedItems, position); }
                         catch (Exception ignored) { Toast.makeText(this, "Não consegui abrir essa captura.", Toast.LENGTH_SHORT).show(); }
                     });
                     dialog.setCanceledOnTouchOutside(false);
@@ -562,7 +690,7 @@ public class MainActivity extends AppCompatActivity {
             tile.setBackgroundColor(0xff202530);
             ImageView image = new ImageView(MainActivity.this);
             image.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            image.setImageResource(video ? R.drawable.ic_video_white : R.drawable.ic_camera_white);
+            image.setBackgroundColor(0xff202530);
             File local = thumbnailFile(captureId);
             if (local.isFile()) {
                 Bitmap bitmap = BitmapFactory.decodeFile(local.getAbsolutePath());
@@ -571,7 +699,7 @@ public class MainActivity extends AppCompatActivity {
                 queueThumbnailDownload(item, this);
             }
             tile.addView(image, new FrameLayout.LayoutParams(-1, -1));
-            if (video && pendingCaptures.containsKey(captureId)) {
+            if (video && (pendingCaptures.containsKey(captureId) || item.optBoolean("uploading"))) {
                 FrameLayout progressBadge = new FrameLayout(MainActivity.this);
                 progressBadge.setBackgroundColor(0xaa080a0e);
                 ProgressBar ring = new ProgressBar(MainActivity.this, null, android.R.attr.progressBarStyleSmall);

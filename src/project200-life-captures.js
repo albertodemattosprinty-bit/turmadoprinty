@@ -173,6 +173,8 @@ export async function patchProject200LifeCapture(userId, captureId, patch = {}) 
   if (Object.prototype.hasOwnProperty.call(patch, "title")) setField("title", String(patch.title || "").trim());
   if (Object.prototype.hasOwnProperty.call(patch, "noteText")) setField("note_text", String(patch.noteText || "").trim());
   if (Object.prototype.hasOwnProperty.call(patch, "durationMs")) setField("duration_ms", Math.max(0, Math.trunc(Number(patch.durationMs || 0) || 0)));
+  if (Object.prototype.hasOwnProperty.call(patch, "previewKey")) setField("preview_key", String(patch.previewKey || "").trim());
+  if (Object.prototype.hasOwnProperty.call(patch, "previewUrl")) setField("preview_url", String(patch.previewUrl || "").trim());
   if (Object.prototype.hasOwnProperty.call(patch, "metadata")) setField("metadata", JSON.stringify(patch.metadata && typeof patch.metadata === "object" ? patch.metadata : {}));
   if (!fields.length) {
     const current = await query("select * from project200_life_captures where id = $1 and user_id = $2 limit 1", [normalizedCaptureId, normalizedUserId]);

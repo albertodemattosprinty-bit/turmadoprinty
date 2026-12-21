@@ -5516,6 +5516,47 @@ async function handleProject200LifeCaptureListRequest(request, response) {
   }
 }
 
+async function handleProject200LifeCapturePreviewUploadRequest(request, response, captureId) {
+  const user = await requireAuth(request, response);
+  if (!user) return;
+  try {
+    const capture = await getProject200LifeCaptureById(captureId);
+    if (!capture || String(capture.userId) !== String(user.id)) {
+      request.resume();
+      sendJson(response, 404, { error: "Captura nao encontrada." });
+      return;
+    }
+    const contentType = String(request.headers["content-type"] || "").split(";")[0].trim().toLowerCase();
+    if (contentType !== "image/webp") throw new Error("A miniatura precisa estar no formato WebP.");
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of request) {
+      size += chunk.length;
+      if (size > 4 * 1024 * 1024) throw new Error("A miniatura excede o limite de 4 MB.");
+      chunks.push(Buffer.from(chunk));
+    }
+    const previewBuffer = Buffer.concat(chunks);
+    if (!previewBuffer.length) throw new Error("A miniatura esta vazia.");
+    const encryptedPreviewBuffer = await encryptUserBuffer(user.id, previewBuffer, project200LifeCaptureEncryptionContext(capture.id, "preview"));
+    if (!encryptedPreviewBuffer) throw new Error("Nao foi possivel criptografar a miniatura.");
+    const previewKey = `${capture.uploadKey}-preview.webp`;
+    await getProject200PrivateR2Client().send(new PutObjectCommand({
+      Bucket: R2_PRIVATE_BUCKET,
+      Key: previewKey,
+      Body: encryptedPreviewBuffer,
+      ContentType: "application/vnd.project200.encrypted+json",
+      CacheControl: "private, no-store",
+      Metadata: { originalContentType: "image/webp" }
+    }));
+    const previewUrl = buildProject200LifeCaptureMediaRoute(capture.id, "preview");
+    const updated = await patchProject200LifeCapture(user.id, capture.id, { previewKey, previewUrl });
+    sendJson(response, 200, { ok: true, capture: hydrateProject200LifeCapturePrivateUrls(updated) });
+  } catch (error) {
+    if (!request.destroyed) request.resume();
+    sendJson(response, 400, { error: error instanceof Error ? error.message : "Nao foi possivel salvar a miniatura." });
+  }
+}
+
 async function handleProject200LifeCapturePatchRequest(request, response, captureId) {
   const user = await requireAuth(request, response);
   if (!user) return;
@@ -15957,6 +15998,12 @@ const server = http.createServer(async (request, response) => {
 
   if (request.method === "GET" && pathname === "/api/200/life-captures") {
     await handleProject200LifeCaptureListRequest(request, response);
+    return;
+  }
+
+  if (request.method === "POST" && pathname.match(/^\/api\/200\/life-captures\/[^/]+\/preview$/)) {
+    const captureId = decodeURIComponent(pathname.replace(/^\/api\/200\/life-captures\/([^/]+)\/preview$/, "$1"));
+    await handleProject200LifeCapturePreviewUploadRequest(request, response, captureId);
     return;
   }
 
