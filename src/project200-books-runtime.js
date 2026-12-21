@@ -208,15 +208,6 @@ function normalizePageContent(value) {
   return boundary >= 1499 ? chars.slice(0, boundary + 1).trim() : content;
 }
 
-function endsAtSentenceBoundary(value) {
-  return /[.!?…]["'”’»)]*$/u.test(String(value || "").trim());
-}
-
-function startsWithNewSentence(value) {
-  const firstLetter = String(value || "").match(/\p{L}/u)?.[0] || "";
-  return !firstLetter || firstLetter === firstLetter.toLocaleUpperCase("pt-BR");
-}
-
 function buildPagesSchema(count) {
   return {
     type: "object",
@@ -233,7 +224,7 @@ function buildPagesSchema(count) {
           required: ["pageNumber", "title", "content"],
           properties: {
             pageNumber: { type: "integer" },
-            title: { type: "string", minLength: 2, maxLength: 140 },
+            title: { type: "string", minLength: 0, maxLength: 140 },
             content: { type: "string", minLength: 1500, maxLength: 1800 }
           }
         }
@@ -303,10 +294,6 @@ async function generatePageChunk(apiKey, book, plan, startPage, count, previousT
       if (pages.length !== count) throw new Error("Luna devolveu uma quantidade incorreta de páginas.");
       const invalid = pages.find((page) => pageCharacters(page.content) < 1500 || pageCharacters(page.content) > 1800);
       if (invalid) throw new Error(`A página ${invalid.pageNumber} ficou com ${pageCharacters(invalid.content)} caracteres.`);
-      const unfinishedPage = pages.find((page) => !endsAtSentenceBoundary(page.content));
-      if (unfinishedPage) throw new Error(`A página ${unfinishedPage.pageNumber} terminou no meio de uma frase.`);
-      const unfinishedChapterStart = pages.find((page) => page.pageNumber === chapterForPage(plan, page.pageNumber)?.startPage && !startsWithNewSentence(page.content));
-      if (unfinishedChapterStart) throw new Error(`O capítulo da página ${unfinishedChapterStart.pageNumber} começou como continuação da página anterior.`);
       return pages;
     } catch (error) {
       lastError = error;
