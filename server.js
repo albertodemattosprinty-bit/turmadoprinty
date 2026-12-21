@@ -5786,6 +5786,29 @@ async function handleProject200LifeCaptureDeleteRequest(request, response, captu
     sendJson(response, 400, { error: error instanceof Error ? error.message : "Nao foi possivel excluir a captura." });
   }
 }
+
+function parseProject200MediaRange(request, size) {
+  const header = String(request.headers.range || "").trim();
+  if (!header) return { requested: false, valid: true, start: 0, end: Math.max(0, size - 1) };
+  const match = header.match(/^bytes=(\d*)-(\d*)$/i);
+  if (!match || size <= 0) return { requested: true, valid: false };
+  let start;
+  let end;
+  if (!match[1]) {
+    const suffix = Number(match[2]);
+    if (!Number.isSafeInteger(suffix) || suffix <= 0) return { requested: true, valid: false };
+    start = Math.max(0, size - suffix);
+    end = size - 1;
+  } else {
+    start = Number(match[1]);
+    end = match[2] ? Number(match[2]) : size - 1;
+  }
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start >= size || end < start) {
+    return { requested: true, valid: false };
+  }
+  return { requested: true, valid: true, start, end: Math.min(end, size - 1) };
+}
+
 async function handleProject200LifeCaptureMediaRequest(request, response, captureId) {
   const user = await requireProject200PrivateMediaAuth(request, response);
   if (!user) return;
@@ -5817,13 +5840,23 @@ async function handleProject200LifeCaptureMediaRequest(request, response, captur
             project200LifeCaptureEncryptionContext(capture.id, part),
             plaintextPath
           );
-          response.writeHead(200, {
+          const fileSize = statSync(plaintextPath).size;
+          const range = parseProject200MediaRange(request, fileSize);
+          if (!range.valid) {
+            response.writeHead(416, { "Content-Range": `bytes */${fileSize}`, "Accept-Ranges": "bytes" });
+            response.end();
+            return;
+          }
+          const contentLength = range.end - range.start + 1;
+          response.writeHead(range.requested ? 206 : 200, {
             "Content-Type": String(capture.mimeType || "application/octet-stream"),
-            "Content-Length": statSync(plaintextPath).size,
+            "Content-Length": contentLength,
+            "Accept-Ranges": "bytes",
+            ...(range.requested ? { "Content-Range": `bytes ${range.start}-${range.end}/${fileSize}` } : {}),
             "Cache-Control": "private, max-age=300",
             "X-Content-Type-Options": "nosniff"
           });
-          await pipeline(createReadStream(plaintextPath), response);
+          await pipeline(createReadStream(plaintextPath, range.requested ? { start: range.start, end: range.end } : undefined), response);
         } finally {
           await rm(temporaryDirectory, { recursive: true, force: true });
         }
@@ -5842,13 +5875,22 @@ async function handleProject200LifeCaptureMediaRequest(request, response, captur
       return;
     }
     const contentType = part === "preview" ? "image/webp" : (String(capture.mimeType || "application/octet-stream") || "application/octet-stream");
-    response.writeHead(200, {
+    const range = parseProject200MediaRange(request, buffer.length);
+    if (!range.valid) {
+      response.writeHead(416, { "Content-Range": `bytes */${buffer.length}`, "Accept-Ranges": "bytes" });
+      response.end();
+      return;
+    }
+    const responseBuffer = range.requested ? buffer.subarray(range.start, range.end + 1) : buffer;
+    response.writeHead(range.requested ? 206 : 200, {
       "Content-Type": contentType,
-      "Content-Length": buffer.length,
+      "Content-Length": responseBuffer.length,
+      "Accept-Ranges": "bytes",
+      ...(range.requested ? { "Content-Range": `bytes ${range.start}-${range.end}/${buffer.length}` } : {}),
       "Cache-Control": "private, max-age=300",
       "X-Content-Type-Options": "nosniff"
     });
-    response.end(buffer);
+    response.end(responseBuffer);
   } catch (error) {
     if (response.headersSent) response.destroy(error instanceof Error ? error : undefined);
     else sendJson(response, 400, { error: error instanceof Error ? error.message : "Nao foi possivel abrir a midia privada." });
