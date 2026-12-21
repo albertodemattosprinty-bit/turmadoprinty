@@ -204,9 +204,17 @@ function normalizePageContent(value) {
   let content = String(value || "").replace(/\r\n?/g, "\n").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim();
   if (pageCharacters(content) <= 1800) return content;
   const chars = Array.from(content).slice(0, 1800).join("");
-  const boundary = Math.max(chars.lastIndexOf(". "), chars.lastIndexOf("! "), chars.lastIndexOf("? "));
-  content = boundary >= 1500 ? chars.slice(0, boundary + 1).trim() : chars.trim();
-  return content;
+  const boundary = Math.max(chars.lastIndexOf("."), chars.lastIndexOf("!"), chars.lastIndexOf("?"), chars.lastIndexOf("…"));
+  return boundary >= 1499 ? chars.slice(0, boundary + 1).trim() : content;
+}
+
+function endsAtSentenceBoundary(value) {
+  return /[.!?…]["'”’»)]*$/u.test(String(value || "").trim());
+}
+
+function startsWithNewSentence(value) {
+  const firstLetter = String(value || "").match(/\p{L}/u)?.[0] || "";
+  return !firstLetter || firstLetter === firstLetter.toLocaleUpperCase("pt-BR");
 }
 
 function buildPagesSchema(count) {
@@ -262,12 +270,14 @@ async function generatePageChunk(apiKey, book, plan, startPage, count, previousT
             ? "Escreva o conteúdo no formato determinado pelo usuário, sem notas editoriais, sem markdown e sem citar IA ou prompt."
             : "Escreva prosa literária completa, sem notas editoriais, sem markdown e sem citar IA ou prompt.",
           "Mantenha continuidade exata de personagens, fatos, voz, tempo verbal e atmosfera.",
+          "Cada página precisa terminar ao fim de uma frase completa; nunca corte uma frase para caber no limite de caracteres.",
           usesNeutralLiteraryStyle(book)
             ? "Faça cada página avançar exatamente o conteúdo pedido, sem acrescentar floreios ou convenções não solicitadas."
             : "Não resuma acontecimentos apenas para correr. Faça cada página avançar a narrativa ou argumento.",
           "O campo pageNumber deve corresponder exatamente à página solicitada.",
           "O campo title deve conter somente o título do capítulo quando a página for exatamente a startPage desse capítulo; em todas as outras páginas title deve ser uma string vazia. Nunca repita o título do capítulo em páginas seguintes.",
           "Não repita o título do capítulo no início do conteúdo da página; ele é apresentado separadamente no campo title.",
+          "Ao chegar ao fim de um capítulo, conclua a ideia e a frase antes da página seguinte. A primeira página de um novo capítulo deve começar uma ideia ou cena nova com uma frase completa, sem continuar a frase ou o parágrafo anterior.",
           ...neutralInstructions
         ].join(" "),
         input: [
@@ -279,8 +289,8 @@ async function generatePageChunk(apiKey, book, plan, startPage, count, previousT
           `Voz narrativa: ${plan.narrativeVoice}`,
           `Capítulos ativos: ${JSON.stringify(chapterContext)}`,
           `Escreva exatamente as páginas ${pageNumbers.join(", ")}.`,
-          previousTail ? `Trecho final da página anterior para continuidade: ${previousTail}` : "Esta é a abertura do livro.",
-          attempt > 1 ? `Tentativa de correção ${attempt}: respeite sem exceção a faixa de 1500 a 1800 caracteres em cada conteúdo.` : ""
+          previousTail ? `Trecho final da página anterior como contexto de continuidade: ${previousTail}. Use-o para manter fatos e voz; não continue uma frase interrompida. Sempre que começar um capítulo novo, abra uma ideia ou cena nova com frase completa.` : "Esta é a abertura do livro.",
+          attempt > 1 ? `Tentativa de correção ${attempt}: respeite a faixa de 1500 a 1800 caracteres, termine cada página em uma frase completa e comece cada capítulo sem continuar a frase anterior.` : ""
         ].filter(Boolean).join("\n"),
         maxOutputTokens: Math.max(5000, count * 2600),
         safetyId: book.authorUserId
@@ -293,6 +303,10 @@ async function generatePageChunk(apiKey, book, plan, startPage, count, previousT
       if (pages.length !== count) throw new Error("Luna devolveu uma quantidade incorreta de páginas.");
       const invalid = pages.find((page) => pageCharacters(page.content) < 1500 || pageCharacters(page.content) > 1800);
       if (invalid) throw new Error(`A página ${invalid.pageNumber} ficou com ${pageCharacters(invalid.content)} caracteres.`);
+      const unfinishedPage = pages.find((page) => !endsAtSentenceBoundary(page.content));
+      if (unfinishedPage) throw new Error(`A página ${unfinishedPage.pageNumber} terminou no meio de uma frase.`);
+      const unfinishedChapterStart = pages.find((page) => page.pageNumber === chapterForPage(plan, page.pageNumber)?.startPage && !startsWithNewSentence(page.content));
+      if (unfinishedChapterStart) throw new Error(`O capítulo da página ${unfinishedChapterStart.pageNumber} começou como continuação da página anterior.`);
       return pages;
     } catch (error) {
       lastError = error;
