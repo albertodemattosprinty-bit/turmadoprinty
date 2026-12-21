@@ -6,6 +6,7 @@ import android.graphics.Color;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
+import android.util.Base64;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.TypedValue;
@@ -97,6 +98,12 @@ public class MainActivity extends AppCompatActivity {
     private TextView text(String value, int size, int color) {
         TextView view = new TextView(this); view.setText(value); view.setTextSize(size); view.setTextColor(color); view.setGravity(Gravity.CENTER); return view;
     }
+    private void iconButton(Button button, int drawableId, int textSize) {
+        button.setCompoundDrawablesWithIntrinsicBounds(null, getDrawable(drawableId), null, null);
+        button.setCompoundDrawablePadding(dp(1));
+        button.setTextSize(textSize);
+        button.setGravity(Gravity.CENTER);
+    }
     private Button button(String value) {
         Button button = new Button(this); button.setText(value); button.setAllCaps(false); button.setTextColor(Color.WHITE); button.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xff222633)); return button;
     }
@@ -144,16 +151,18 @@ public class MainActivity extends AppCompatActivity {
         FrameLayout root = new FrameLayout(this); root.setBackgroundColor(Color.BLACK);
         previewView = new PreviewView(this); previewView.setScaleType(PreviewView.ScaleType.FILL_CENTER); root.addView(previewView, new FrameLayout.LayoutParams(-1, -1));
         LinearLayout top = new LinearLayout(this); top.setGravity(Gravity.CENTER_VERTICAL); top.setPadding(dp(10), dp(12), dp(10), dp(12));
-        Button cloud = button("☁"); cloud.setTextSize(22); Button flash = button("⚡"); Button flip = button("↻");
-        top.addView(cloud, new LinearLayout.LayoutParams(dp(62), dp(52))); View spacer = new View(this); top.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1)); top.addView(flash, new LinearLayout.LayoutParams(dp(62), dp(52))); top.addView(flip, new LinearLayout.LayoutParams(dp(62), dp(52)));
+        Button cloud = button("Enviar"); iconButton(cloud, R.drawable.ic_cloud_white, 10); cloud.setContentDescription("Enviar capturas pendentes");
+        Button flash = button("Flash"); iconButton(flash, R.drawable.ic_flash_white, 10); flash.setContentDescription("Alternar flash");
+        Button flip = button("Trocar"); iconButton(flip, R.drawable.ic_switch_camera_white, 10); flip.setContentDescription("Trocar câmera");
+        top.addView(cloud, new LinearLayout.LayoutParams(dp(74), dp(54))); View spacer = new View(this); top.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1)); top.addView(flash, new LinearLayout.LayoutParams(dp(70), dp(54))); top.addView(flip, new LinearLayout.LayoutParams(dp(74), dp(54)));
         FrameLayout.LayoutParams topParams = new FrameLayout.LayoutParams(-1, dp(72), Gravity.TOP); root.addView(top, topParams);
         LinearLayout bottom = new LinearLayout(this); bottom.setOrientation(LinearLayout.VERTICAL); bottom.setGravity(Gravity.CENTER); bottom.setPadding(dp(12), dp(10), dp(12), dp(20)); bottom.setBackgroundColor(0x88000000);
         status = text("CloudCam pronta", 13, 0xffeeeeee); bottom.addView(status, new LinearLayout.LayoutParams(-1, dp(30)));
-        LinearLayout controls = new LinearLayout(this); controls.setGravity(Gravity.CENTER); modeButton = button("FOTO"); shutter = button("●"); Button gallery = button("Nuvem");
-        modeButton.setTextSize(13); shutter.setTextSize(34); shutter.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xfff5f5f5)); shutter.setTextColor(0xff131722); gallery.setTextSize(13);
+        LinearLayout controls = new LinearLayout(this); controls.setGravity(Gravity.CENTER); modeButton = button("FOTO"); shutter = button(""); Button gallery = button("Nuvem");
+        modeButton.setTextSize(13); iconButton(shutter, R.drawable.ic_camera_white, 12); shutter.setContentDescription("Capturar foto"); gallery.setTextSize(13); iconButton(gallery, R.drawable.ic_cloud_white, 11);
         controls.addView(modeButton, new LinearLayout.LayoutParams(dp(92), dp(64))); controls.addView(shutter, new LinearLayout.LayoutParams(dp(90), dp(74))); controls.addView(gallery, new LinearLayout.LayoutParams(dp(92), dp(64)));
         bottom.addView(controls); FrameLayout.LayoutParams bottomParams = new FrameLayout.LayoutParams(-1, dp(145), Gravity.BOTTOM); root.addView(bottom, bottomParams);
-        modeButton.setOnClickListener(v -> { if (!recording) { videoMode = !videoMode; modeButton.setText(videoMode ? "VÍDEO" : "FOTO"); shutter.setText(videoMode ? "●" : "●"); } });
+        modeButton.setOnClickListener(v -> { if (!recording) { videoMode = !videoMode; modeButton.setText(videoMode ? "VÍDEO" : "FOTO"); iconButton(shutter, videoMode ? R.drawable.ic_video_white : R.drawable.ic_camera_white, 12); shutter.setContentDescription(videoMode ? "Gravar vídeo" : "Capturar foto"); } });
         shutter.setOnClickListener(v -> { if (videoMode) toggleVideo(); else takePhoto(); });
         flip.setOnClickListener(v -> { if (!recording) { frontCamera = !frontCamera; bindCamera(); } });
         flash.setOnClickListener(v -> { if (camera != null && camera.getCameraInfo().hasFlashUnit()) { Integer torchState = camera.getCameraInfo().getTorchState().getValue(); camera.getCameraControl().enableTorch(!Integer.valueOf(1).equals(torchState)); } });
@@ -252,8 +261,34 @@ public class MainActivity extends AppCompatActivity {
             while ((line = reader.readLine()) != null) response.append(line);
         }
         connection.disconnect();
-        JSONObject result = new JSONObject(response.toString());
-        if (code < 200 || code >= 300) throw new Exception(result.optString("error", "Não foi possível criptografar a captura."));
+        JSONObject result;
+        try { result = new JSONObject(response.toString()); }
+        catch (Exception invalidJson) { throw new Exception("Resposta inesperada do servidor (HTTP " + code + "). Atualize o serviço do Turma do Printy e tente novamente."); }
+        if (code < 200 || code >= 300) {
+            String message = result.optString("error", "Não foi possível criptografar a captura.");
+            if (message.toLowerCase(java.util.Locale.ROOT).contains("json invalido")) {
+                if (file.length() <= 40L * 1024 * 1024) {
+                    uploadCaptureLegacyJson(file, mimeType, durationMs);
+                    return;
+                }
+                throw new Exception("O servidor ainda está na versão antiga para vídeos longos. A atualização do serviço do Turma do Printy é necessária para enviar vídeos de até 15 minutos.");
+            }
+            throw new Exception(message);
+        }
+    }
+
+    private void uploadCaptureLegacyJson(File file, String mimeType, long durationMs) throws Exception {
+        byte[] bytes = Files.readAllBytes(file.toPath());
+        JSONObject body = new JSONObject();
+        body.put("captureId", java.util.UUID.randomUUID().toString());
+        body.put("kind", mimeType.startsWith("video/") ? "video" : "photo");
+        body.put("title", mimeType.startsWith("video/") ? "CloudCam video" : "CloudCam photo");
+        body.put("createdAt", java.time.Instant.now().toString());
+        body.put("mimeType", mimeType);
+        body.put("durationMs", durationMs);
+        body.put("fileBase64", Base64.encodeToString(bytes, Base64.NO_WRAP));
+        body.put("previewBase64", "");
+        jsonRequest("/api/200/life-captures/upload", "POST", body, token);
     }
 
     private void retryPendingUploads() {
@@ -268,7 +303,12 @@ public class MainActivity extends AppCompatActivity {
         if (body != null) { connection.setDoOutput(true); connection.setRequestProperty("Content-Type", "application/json"); try (OutputStream output = connection.getOutputStream()) { output.write(body.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)); } }
         int code = connection.getResponseCode(); java.io.InputStream stream = code < 400 ? connection.getInputStream() : connection.getErrorStream(); StringBuilder response = new StringBuilder();
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, java.nio.charset.StandardCharsets.UTF_8))) { String line; while ((line = reader.readLine()) != null) response.append(line); }
-        connection.disconnect(); JSONObject result = new JSONObject(response.toString()); if (code < 200 || code >= 300) throw new Exception(result.optString("error", "Não foi possível conectar à conta.")); return result;
+        connection.disconnect();
+        JSONObject result;
+        try { result = new JSONObject(response.toString()); }
+        catch (Exception invalidJson) { throw new Exception("O servidor respondeu sem JSON válido (HTTP " + code + "). Tente novamente quando a conexão estabilizar."); }
+        if (code < 200 || code >= 300) throw new Exception(result.optString("error", "Não foi possível conectar à conta."));
+        return result;
     }
 
     private void loadCloudCount() {
