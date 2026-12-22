@@ -145,6 +145,12 @@ export async function listProject200Books(userId) {
   return result.rows.map((row) => normalizeBookRow(row));
 }
 
+export async function listArchivedProject200BookIds() {
+  await ensureProject200BooksSchema();
+  const result = await query(`select id from project200_books where archived_at is not null`);
+  return result.rows.map((row) => String(row.id || "")).filter(Boolean);
+}
+
 export async function getProject200Book(userId, bookId) {
   await ensureProject200BooksSchema();
   const result = await query(

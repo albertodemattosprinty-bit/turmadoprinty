@@ -93,6 +93,21 @@
     return cache.match(offlineRequest(kind, id));
   }
 
+  async function removeArchivedOfflineBooks(ids) {
+    const archived = new Set((Array.isArray(ids) ? ids : []).map((id) => String(id || "")).filter(Boolean));
+    if (!archived.size) return;
+    writeOfflineIndex(readOfflineIndex().filter((item) => item.type !== "book" || !archived.has(String(item.id || ""))));
+    if ("caches" in window) {
+      const cache = await caches.open(OFFLINE_CACHE_NAME);
+      await Promise.all([...archived].flatMap((id) => ["book", "book-cover"].map((kind) => cache.delete(offlineRequest(kind, id)))));
+    }
+    archived.forEach((id) => {
+      const objectUrl = state.offlineCoverUrls.get(id);
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      state.offlineCoverUrls.delete(id);
+    });
+  }
+
   async function putOfflineJson(kind, id, payload) {
     await putOfflineResponse(kind, id, new Response(JSON.stringify(payload), { headers: { "Content-Type": "application/json; charset=utf-8" } }));
   }
@@ -839,9 +854,9 @@
     if (!quiet && byId("booksStatus")) byId("booksStatus").textContent = "Abrindo a biblioteca geral...";
     try {
       const payload = await apiFetch("/api/200/books");
+      await removeArchivedOfflineBooks(payload?.archivedBookIds);
       const downloaded = new Map(offlineBooks().map((book) => [String(book.id), book]));
       state.books = Array.isArray(payload?.books) ? payload.books.map((book) => downloaded.has(String(book.id)) ? { ...book, offlineDownloaded: true } : book) : [];
-      downloaded.forEach((book, id) => { if (!state.books.some((item) => String(item.id) === id)) state.books.push(book); });
       state.isAdmin = Boolean(payload?.isAdmin);
       renderLibrary();
       if (byId("booksStatus")) byId("booksStatus").textContent = state.books.some((book) => ["queued", "generating"].includes(book.status))

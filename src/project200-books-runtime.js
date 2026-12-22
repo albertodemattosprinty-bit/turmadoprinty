@@ -9,6 +9,7 @@ import {
   failProject200Book,
   getProject200Book,
   getProject200BookForAdmin,
+  listArchivedProject200BookIds,
   listProject200Books,
   PROJECT200_BOOK_CATEGORIES,
   resetGeneratingProject200Books,
@@ -370,7 +371,8 @@ export function createProject200BooksRuntime({ requireAuth, requireAdmin, readJs
     if (!user) return;
     try {
       const books = await listProject200Books(user.id);
-      sendJson(response, 200, { books, literaryStyles: LITERARY_STYLES, categories: PROJECT200_BOOK_CATEGORIES, model: BOOK_MODEL, imageModel: IMAGE_MODEL, isAdmin: String(user?.role || "").trim().toUpperCase() === "ADMIN" });
+      const archivedBookIds = await listArchivedProject200BookIds();
+      sendJson(response, 200, { books, archivedBookIds, literaryStyles: LITERARY_STYLES, categories: PROJECT200_BOOK_CATEGORIES, model: BOOK_MODEL, imageModel: IMAGE_MODEL, isAdmin: String(user?.role || "").trim().toUpperCase() === "ADMIN" });
     } catch (error) {
       sendJson(response, 500, { error: error instanceof Error ? error.message : "Não foi possível abrir a biblioteca." });
     }
