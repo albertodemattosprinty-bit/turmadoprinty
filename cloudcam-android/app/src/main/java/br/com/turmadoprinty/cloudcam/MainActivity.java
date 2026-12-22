@@ -11,6 +11,7 @@ import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.Bundle;
 import android.util.Base64;
+import android.util.Range;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.TypedValue;
@@ -35,13 +36,15 @@ import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.camera.core.Camera;
+import androidx.camera.core.AspectRatio;
 import androidx.camera.core.CameraSelector;
+import androidx.camera.core.CameraInfo;
+import androidx.camera.core.DynamicRange;
 import androidx.camera.core.ImageCapture;
 import androidx.camera.core.ImageCaptureException;
 import androidx.camera.core.Preview;
 import androidx.camera.lifecycle.ProcessCameraProvider;
 import androidx.camera.video.FileOutputOptions;
-import androidx.camera.video.FallbackStrategy;
 import androidx.camera.video.MediaStoreOutputOptions;
 import androidx.camera.video.PendingRecording;
 import androidx.camera.video.Quality;
@@ -81,6 +84,11 @@ import org.json.JSONObject;
 public class MainActivity extends AppCompatActivity {
     private static final String API = "https://www.turmadoprinty.com.br";
     private static final long MAX_VIDEO_DURATION_MS = 15L * 60 * 1000;
+    // Encode at capture time so the private local file and the uploaded MP4 are compact.
+    private static final int VIDEO_FRAME_RATE = 30;
+    private static final int VIDEO_FHD_BITRATE = 4_000_000;
+    private static final int VIDEO_HD_BITRATE = 2_500_000;
+    private static final int VIDEO_SD_BITRATE = 1_000_000;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newCachedThreadPool();
     private String token = "";
@@ -238,12 +246,12 @@ public class MainActivity extends AppCompatActivity {
         FrameLayout.LayoutParams flashParams = new FrameLayout.LayoutParams(dp(44), dp(44), Gravity.END | Gravity.CENTER_VERTICAL);
         top.addView(flash, flashParams);
         FrameLayout.LayoutParams topParams = new FrameLayout.LayoutParams(-1, dp(72), Gravity.TOP); root.addView(top, topParams);
-        LinearLayout bottom = new LinearLayout(this); bottom.setOrientation(LinearLayout.VERTICAL); bottom.setGravity(Gravity.CENTER); bottom.setPadding(dp(12), dp(10), dp(12), dp(20)); bottom.setBackgroundColor(0x88000000);
+        LinearLayout bottom = new LinearLayout(this); bottom.setOrientation(LinearLayout.VERTICAL); bottom.setGravity(Gravity.CENTER); bottom.setPadding(dp(12), dp(10), dp(12), dp(20)); bottom.setBackgroundColor(Color.TRANSPARENT);
         status = text("", 13, 0xffeeeeee); bottom.addView(status, new LinearLayout.LayoutParams(-1, dp(30)));
         FrameLayout controls = new FrameLayout(this);
-        ImageButton mode = imageButton(R.drawable.ic_switch_camera_white, "Alternar foto e vídeo");
+        ImageButton mode = imageButton(videoMode ? R.drawable.ic_camera_white : R.drawable.ic_video_white, videoMode ? "Mudar para foto" : "Mudar para vídeo");
         controls.addView(mode, new FrameLayout.LayoutParams(dp(46), dp(46), Gravity.START | Gravity.CENTER_VERTICAL));
-        recordButton = captureButton(0xff1976f3, R.drawable.ic_camera_white, "Capturar foto");
+        recordButton = captureButton(videoMode ? 0xffe53935 : 0xff1976f3, videoMode ? R.drawable.ic_video_white : R.drawable.ic_camera_white, videoMode ? "Gravar vídeo" : "Capturar foto");
         controls.addView(recordButton, new FrameLayout.LayoutParams(dp(78), dp(78), Gravity.CENTER));
         ImageButton flip = imageButton(R.drawable.ic_switch_camera_white, "Trocar câmera frontal e traseira");
         FrameLayout.LayoutParams flipParams = new FrameLayout.LayoutParams(dp(46), dp(46), Gravity.END | Gravity.CENTER_VERTICAL);
@@ -255,6 +263,8 @@ public class MainActivity extends AppCompatActivity {
         mode.setOnClickListener(v -> {
             if (recording) return;
             videoMode = !videoMode;
+            mode.setImageResource(videoMode ? R.drawable.ic_camera_white : R.drawable.ic_video_white);
+            mode.setContentDescription(videoMode ? "Mudar para foto" : "Mudar para vídeo");
             recordButton.setImageResource(videoMode ? R.drawable.ic_video_white : R.drawable.ic_camera_white);
             recordButton.setBackgroundTintList(null);
             GradientDrawable circle = new GradientDrawable(); circle.setShape(GradientDrawable.OVAL); circle.setColor(videoMode ? 0xffe53935 : 0xff1976f3);
@@ -274,10 +284,34 @@ public class MainActivity extends AppCompatActivity {
                 provider = future.get(); provider.unbindAll();
                 Preview preview = new Preview.Builder().build(); preview.setSurfaceProvider(previewView.getSurfaceProvider());
                 imageCapture = new ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).setJpegQuality((byte) 90).build();
-                Recorder recorder = new Recorder.Builder().setQualitySelector(QualitySelector.from(Quality.HD, FallbackStrategy.lowerQualityOrHigherThan(Quality.SD))).build();
-                videoCapture = VideoCapture.withOutput(recorder);
                 CameraSelector selector = frontCamera ? CameraSelector.DEFAULT_FRONT_CAMERA : CameraSelector.DEFAULT_BACK_CAMERA;
-                camera = provider.bindToLifecycle(this, selector, preview, imageCapture, videoCapture);
+                CameraInfo cameraInfo = selector.filter(provider.getAvailableCameraInfos()).get(0);
+                java.util.List<Quality> supportedQualities = Recorder.getVideoCapabilities(cameraInfo).getSupportedQualities(DynamicRange.SDR);
+                Exception bindingFailure = null;
+                // Explicit profiles also prevent fallback to an unexpectedly large 4K recording.
+                for (Quality quality : new Quality[]{Quality.FHD, Quality.HD, Quality.SD}) {
+                    if (!supportedQualities.contains(quality)) continue;
+                    try {
+                        int bitrate = quality == Quality.FHD ? VIDEO_FHD_BITRATE : quality == Quality.HD ? VIDEO_HD_BITRATE : VIDEO_SD_BITRATE;
+                        Recorder recorder = new Recorder.Builder()
+                            .setQualitySelector(QualitySelector.from(quality))
+                            .setAspectRatio(AspectRatio.RATIO_16_9)
+                            .setTargetVideoEncodingBitRate(bitrate)
+                            .build();
+                        VideoCapture<Recorder> candidate = new VideoCapture.Builder<>(recorder)
+                            .setDynamicRange(DynamicRange.SDR)
+                            .setTargetFrameRate(new Range<>(VIDEO_FRAME_RATE, VIDEO_FRAME_RATE))
+                            .build();
+                        camera = provider.bindToLifecycle(this, selector, preview, imageCapture, candidate);
+                        videoCapture = candidate;
+                        return;
+                    } catch (Exception unsupportedCombination) {
+                        bindingFailure = unsupportedCombination;
+                        provider.unbindAll();
+                    }
+                }
+                videoCapture = null;
+                throw bindingFailure != null ? bindingFailure : new IllegalStateException("Esta câmera não suporta os perfis de gravação.");
             } catch (Exception e) { showStatus("Não consegui abrir esta câmera."); }
         }, ContextCompat.getMainExecutor(this));
     }
