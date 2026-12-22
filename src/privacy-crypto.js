@@ -272,6 +272,10 @@ async function* decryptUserBufferChunks(userId, source, context) {
   if (final.length) yield final;
 }
 
+export async function* decryptUserBufferStream(userId, source, context) {
+  yield* decryptUserBufferChunks(userId, source, context);
+}
+
 export async function decryptUserBufferStreamToFile(userId, source, context, filePath) {
   await pipeline(Readable.from(decryptUserBufferChunks(userId, source, context)), createWriteStream(filePath));
 }

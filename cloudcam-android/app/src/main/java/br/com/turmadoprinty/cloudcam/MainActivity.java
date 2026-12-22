@@ -8,7 +8,6 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.drawable.GradientDrawable;
 import android.media.MediaMetadataRetriever;
-import android.media.MediaPlayer;
 import android.net.Uri;
 import android.os.Bundle;
 import android.util.Base64;
@@ -29,10 +28,9 @@ import android.widget.GridView;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.MediaController;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
-import android.widget.VideoView;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
@@ -54,6 +52,14 @@ import androidx.camera.video.VideoCapture;
 import androidx.camera.video.VideoRecordEvent;
 import androidx.camera.view.PreviewView;
 import androidx.core.content.ContextCompat;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.Player;
+import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.exoplayer.DefaultLoadControl;
+import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.ui.AspectRatioFrameLayout;
+import androidx.media3.ui.PlayerView;
 import com.google.common.util.concurrent.ListenableFuture;
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
@@ -103,6 +109,23 @@ public class MainActivity extends AppCompatActivity {
     private final java.util.concurrent.ConcurrentMap<String, JSONObject> pendingCaptures = new ConcurrentHashMap<>();
     private final java.util.concurrent.ConcurrentMap<String, JSONObject> localCaptureItems = new ConcurrentHashMap<>();
     private final java.util.concurrent.ConcurrentMap<String, TextView> uploadProgressViews = new ConcurrentHashMap<>();
+    private ExoPlayer activePlayer;
+    private SeekBar activeSeekBar;
+    private TextView activePlaybackPosition;
+    private TextView activePlaybackDuration;
+    private TextView activePlayPause;
+    private final Runnable playbackTicker = new Runnable() {
+        @Override public void run() {
+            if (activePlayer == null) return;
+            long duration = Math.max(0, activePlayer.getDuration());
+            long position = Math.max(0, activePlayer.getCurrentPosition());
+            if (activePlaybackPosition != null) activePlaybackPosition.setText(formatPlaybackTime(position));
+            if (activePlaybackDuration != null) activePlaybackDuration.setText(formatPlaybackTime(duration));
+            if (activeSeekBar != null && duration > 0 && !activeSeekBar.isPressed()) activeSeekBar.setProgress((int) Math.min(1000, position * 1000 / duration));
+            if (activePlayPause != null) activePlayPause.setText(activePlayer.isPlaying() ? "Ⅱ" : "▶");
+            main.postDelayed(this, 400);
+        }
+    };
     private GalleryAdapter activeGalleryAdapter;
     private final Runnable timerTick = new Runnable() {
         @Override public void run() {
@@ -342,6 +365,8 @@ public class MainActivity extends AppCompatActivity {
                 pending.put("mimeType", type);
                 pending.put("uploading", true);
                 pending.put("uploadPercent", 0);
+                if (pending.optString("createdAt").isEmpty()) pending.put("createdAt", java.time.Instant.now().toString());
+                pending.put("sizeBytes", file.length());
                 pending.put("localPath", file.getAbsolutePath());
                 localCaptureItems.put(captureId, pending);
                 pendingCaptures.put(captureId, pending);
@@ -849,7 +874,7 @@ public class MainActivity extends AppCompatActivity {
         AlertDialog dialog = dialogHolder[0];
         SwipeFrameLayout viewer = holder[0];
         viewer.setBackgroundColor(Color.BLACK);
-        dialog.setOnDismissListener(ignored -> { for (int i = 0; i < viewer.getChildCount(); i++) if (viewer.getChildAt(i) instanceof VideoView) ((VideoView) viewer.getChildAt(i)).stopPlayback(); });
+        dialog.setOnDismissListener(ignored -> stopActivePlayer());
         dialog.show();
         if (dialog.getWindow() != null) {
             dialog.getWindow().setLayout(-1, -1);
@@ -861,26 +886,91 @@ public class MainActivity extends AppCompatActivity {
     private void renderGalleryItem(FrameLayout viewer, AlertDialog dialog, org.json.JSONArray items, int position) {
         JSONObject item = items.optJSONObject(position);
         if (item == null) return;
-        for (int i = 0; i < viewer.getChildCount(); i++) if (viewer.getChildAt(i) instanceof VideoView) ((VideoView) viewer.getChildAt(i)).stopPlayback();
+        stopActivePlayer();
         viewer.removeAllViews();
         viewer.setBackgroundColor(Color.BLACK);
         String route = item.optString("mediaUrl", item.optString("remoteUrl", ""));
         File localMedia = localMediaFile(item);
         if (route.isEmpty() && localMedia == null) { Toast.makeText(this, "Essa captura não tem um endereço de mídia disponível.", Toast.LENGTH_SHORT).show(); dialog.dismiss(); return; }
         if (item.optString("kind", "photo").equals("video")) {
-            VideoView video = new VideoView(this);
-            video.setBackgroundColor(Color.BLACK);
-            viewer.addView(video, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
-            MediaController controls = new MediaController(this);
-            controls.setAnchorView(video);
-            video.setMediaController(controls);
-            if (localMedia != null) video.setVideoPath(localMedia.getAbsolutePath());
-            else video.setVideoURI(privateMediaUri(route));
-            video.setOnPreparedListener(player -> video.start());
-            video.setOnErrorListener((MediaPlayer player, int what, int extra) -> {
-                Toast.makeText(this, "Não foi possível reproduzir esse vídeo. Verifique a conexão e tente de novo.", Toast.LENGTH_LONG).show();
-                return true;
+            LinearLayout videoColumn = new LinearLayout(this);
+            videoColumn.setOrientation(LinearLayout.VERTICAL);
+            videoColumn.setBackgroundColor(Color.BLACK);
+            FrameLayout videoFrame = new FrameLayout(this);
+            videoFrame.setBackgroundColor(Color.BLACK);
+            PlayerView playerView = new PlayerView(this);
+            playerView.setUseController(false);
+            playerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT);
+            playerView.setShutterBackgroundColor(Color.BLACK);
+            videoFrame.addView(playerView, new FrameLayout.LayoutParams(-1, -1));
+            ImageButton info = imageButton(R.drawable.ic_info_white, "Informações do vídeo");
+            FrameLayout.LayoutParams infoParams = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP | Gravity.START);
+            infoParams.setMargins(dp(8), dp(8), 0, 0);
+            videoFrame.addView(info, infoParams);
+            info.setOnClickListener(v -> showCaptureInfo(item, localMedia));
+            videoColumn.addView(videoFrame, new LinearLayout.LayoutParams(-1, 0, 1));
+
+            LinearLayout controls = new LinearLayout(this);
+            controls.setOrientation(LinearLayout.HORIZONTAL);
+            controls.setGravity(Gravity.CENTER_VERTICAL);
+            controls.setPadding(dp(10), dp(4), dp(10), dp(6));
+            controls.setBackgroundColor(0xff10131a);
+            activePlayPause = text("Ⅱ", 24, Color.WHITE);
+            activePlayPause.setContentDescription("Pausar vídeo");
+            controls.addView(activePlayPause, new LinearLayout.LayoutParams(dp(42), dp(48)));
+            activePlaybackPosition = text("00:00", 11, Color.WHITE);
+            controls.addView(activePlaybackPosition, new LinearLayout.LayoutParams(dp(48), dp(32)));
+            activeSeekBar = new SeekBar(this);
+            activeSeekBar.setMax(1000);
+            activeSeekBar.setProgressTintList(android.content.res.ColorStateList.valueOf(Color.WHITE));
+            activeSeekBar.setThumbTintList(android.content.res.ColorStateList.valueOf(Color.WHITE));
+            controls.addView(activeSeekBar, new LinearLayout.LayoutParams(0, dp(40), 1));
+            activePlaybackDuration = text("00:00", 11, Color.WHITE);
+            controls.addView(activePlaybackDuration, new LinearLayout.LayoutParams(dp(48), dp(32)));
+            videoColumn.addView(controls, new LinearLayout.LayoutParams(-1, dp(58)));
+            viewer.addView(videoColumn, new FrameLayout.LayoutParams(-1, -1));
+
+            java.util.HashMap<String, String> headers = new java.util.HashMap<>();
+            headers.put("Authorization", "Bearer " + token);
+            DefaultHttpDataSource.Factory httpFactory = new DefaultHttpDataSource.Factory()
+                .setDefaultRequestProperties(headers)
+                .setConnectTimeoutMs(15000)
+                .setReadTimeoutMs(30000)
+                .setAllowCrossProtocolRedirects(true);
+            DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
+                .setBufferDurationsMs(750, 20000, 200, 750)
+                .build();
+            activePlayer = new ExoPlayer.Builder(this)
+                .setLoadControl(loadControl)
+                .setMediaSourceFactory(new DefaultMediaSourceFactory(new androidx.media3.datasource.DefaultDataSource.Factory(this, httpFactory)))
+                .build();
+            playerView.setPlayer(activePlayer);
+            activePlayer.addListener(new Player.Listener() {
+                @Override public void onPlaybackStateChanged(int playbackState) {
+                    if (playbackState == Player.STATE_READY && activePlayer != null) activePlayer.play();
+                    if (playbackState == Player.STATE_ENDED && activePlayPause != null) activePlayPause.setText("▶");
+                }
+                @Override public void onPlayerError(androidx.media3.common.PlaybackException error) {
+                    Toast.makeText(MainActivity.this, "Não consegui decodificar a imagem deste vídeo.", Toast.LENGTH_LONG).show();
+                }
             });
+            activePlayPause.setOnClickListener(v -> {
+                if (activePlayer == null) return;
+                if (activePlayer.isPlaying()) activePlayer.pause(); else activePlayer.play();
+                activePlayPause.setText(activePlayer.isPlaying() ? "Ⅱ" : "▶");
+            });
+            activeSeekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {}
+                @Override public void onStartTrackingTouch(SeekBar seekBar) {}
+                @Override public void onStopTrackingTouch(SeekBar seekBar) {
+                    if (activePlayer != null && activePlayer.getDuration() > 0) activePlayer.seekTo(activePlayer.getDuration() * seekBar.getProgress() / 1000L);
+                }
+            });
+            Uri playbackUri = localMedia == null ? privateMediaUri(route) : Uri.fromFile(localMedia);
+            activePlayer.setMediaItem(MediaItem.fromUri(playbackUri));
+            activePlayer.prepare();
+            activePlayer.setPlayWhenReady(true);
+            main.post(playbackTicker);
         } else {
             ImageView photo = new ImageView(this);
             photo.setBackgroundColor(Color.BLACK);
@@ -907,6 +997,47 @@ public class MainActivity extends AppCompatActivity {
         close.setOnClickListener(v -> dialog.dismiss());
     }
 
+    private void stopActivePlayer() {
+        main.removeCallbacks(playbackTicker);
+        ExoPlayer player = activePlayer;
+        activePlayer = null;
+        if (player != null) player.release();
+        activeSeekBar = null;
+        activePlaybackPosition = null;
+        activePlaybackDuration = null;
+        activePlayPause = null;
+    }
+
+    private void showCaptureInfo(JSONObject item, File localMedia) {
+        long size = localMedia != null ? localMedia.length() : Math.max(0, item.optLong("sizeBytes", 0));
+        String date = item.optString("createdAt", item.optString("uploadedAt", "Data não informada"));
+        new AlertDialog.Builder(this)
+            .setTitle("Informações do vídeo")
+            .setMessage("Tamanho: " + formatBytes(size) + "\nGravado: " + formatCaptureDate(date))
+            .setPositiveButton("Fechar", null)
+            .show();
+    }
+
+    private String formatCaptureDate(String value) {
+        try {
+            return java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm", Locale.forLanguageTag("pt-BR"))
+                .withZone(java.time.ZoneId.systemDefault())
+                .format(java.time.Instant.parse(value));
+        } catch (Exception ignored) { return value; }
+    }
+
+    private String formatBytes(long bytes) {
+        if (bytes < 1024) return bytes + " B";
+        if (bytes < 1024L * 1024) return String.format(Locale.ROOT, "%.1f KB", bytes / 1024.0);
+        if (bytes < 1024L * 1024 * 1024) return String.format(Locale.ROOT, "%.1f MB", bytes / (1024.0 * 1024));
+        return String.format(Locale.ROOT, "%.2f GB", bytes / (1024.0 * 1024 * 1024));
+    }
+
+    private String formatPlaybackTime(long milliseconds) {
+        long seconds = Math.max(0, milliseconds / 1000);
+        return String.format(Locale.ROOT, "%02d:%02d", seconds / 60, seconds % 60);
+    }
+
     private class SwipeFrameLayout extends FrameLayout {
         private float downX;
         private float downY;
@@ -921,7 +1052,7 @@ public class MainActivity extends AppCompatActivity {
             if (event.getAction() == MotionEvent.ACTION_DOWN) { downX = event.getX(); downY = event.getY(); }
             else if (event.getAction() == MotionEvent.ACTION_UP) {
                 float dx = event.getX() - downX, dy = event.getY() - downY;
-                if (Math.abs(dx) > dp(72) && Math.abs(dx) > Math.abs(dy) * 1.25f) { if (dx < 0) next.run(); else previous.run(); }
+                if (downY < getHeight() - dp(72) && Math.abs(dx) > dp(72) && Math.abs(dx) > Math.abs(dy) * 1.25f) { if (dx < 0) next.run(); else previous.run(); }
             }
             return super.dispatchTouchEvent(event);
         }
@@ -932,5 +1063,5 @@ public class MainActivity extends AppCompatActivity {
         return parsed.buildUpon().appendQueryParameter("token", token).build();
     }
     private void showStatus(String value) { if (status != null) status.setText(value); }
-    @Override protected void onDestroy() { main.removeCallbacks(stopAtVideoLimit); main.removeCallbacks(timerTick); if (activeRecording != null) activeRecording.stop(); io.shutdown(); super.onDestroy(); }
+    @Override protected void onDestroy() { main.removeCallbacks(stopAtVideoLimit); main.removeCallbacks(timerTick); if (activeRecording != null) activeRecording.stop(); stopActivePlayer(); io.shutdown(); super.onDestroy(); }
 }

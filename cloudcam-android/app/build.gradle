@@ -8,8 +8,8 @@ android {
         applicationId 'br.com.turmadoprinty.cloudcam'
         minSdk 26
         targetSdk 35
-        versionCode 8
-        versionName '1.0.8'
+        versionCode 9
+        versionName '1.0.9'
     }
 }
 
@@ -20,4 +20,7 @@ dependencies {
     implementation "androidx.camera:camera-lifecycle:${cameraX}"
     implementation "androidx.camera:camera-view:${cameraX}"
     implementation "androidx.camera:camera-video:${cameraX}"
+    def media3 = '1.11.1'
+    implementation "androidx.media3:media3-exoplayer:${media3}"
+    implementation "androidx.media3:media3-ui:${media3}"
 }

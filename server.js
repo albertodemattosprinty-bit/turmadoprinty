@@ -97,7 +97,7 @@ import { createProject200BooksRuntime } from "./src/project200-books-runtime.js"
 import { completeProject200BibleChapter, getProject200Reading, recordProject200ReadingBlocks, saveProject200BiblePlan, saveProject200ReadingPosition } from "./src/project200-reading.js";
 import { getProject200BibleVersion, rewriteProject200BibleChapter } from "./src/project200-bible-versions.js";
 import { getProject201AppUpdateConfig, saveProject201AppUpdateConfig } from "./src/project201-app-update.js";
-import { decryptUserBuffer, decryptUserBufferStreamToFile, encryptUserBuffer, encryptUserBufferStream } from "./src/privacy-crypto.js";
+import { decryptUserBuffer, decryptUserBufferStream, decryptUserBufferStreamToFile, encryptUserBuffer, encryptUserBufferStream } from "./src/privacy-crypto.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -5872,6 +5872,24 @@ async function handleProject200LifeCaptureMediaRequest(request, response, captur
     if (isProject200PrivateLifeCaptureUrl(storedUrl)) {
       const storedObject = await getProject200PrivateR2Client().send(new GetObjectCommand({ Bucket: R2_PRIVATE_BUCKET, Key: key }));
       if (storedObject.Metadata?.["encrypted-format"] === "p200-stream-v2") {
+        const declaredSize = Math.max(0, Math.trunc(Number(capture.sizeBytes || 0) || 0));
+        const requestedRange = declaredSize > 0 ? parseProject200MediaRange(request, declaredSize) : null;
+        if (declaredSize > 0 && requestedRange?.valid && (!requestedRange.requested || (requestedRange.start === 0 && requestedRange.end === declaredSize - 1))) {
+          response.writeHead(requestedRange.requested ? 206 : 200, {
+            "Content-Type": String(capture.mimeType || "application/octet-stream"),
+            "Content-Length": declaredSize,
+            "Accept-Ranges": "bytes",
+            ...(requestedRange.requested ? { "Content-Range": `bytes 0-${declaredSize - 1}/${declaredSize}` } : {}),
+            "Cache-Control": "private, max-age=300",
+            "X-Content-Type-Options": "nosniff"
+          });
+          await pipeline(Readable.from(decryptUserBufferStream(
+            capture.userId || user.id,
+            storedObject.Body,
+            project200LifeCaptureEncryptionContext(capture.id, part)
+          )), response);
+          return;
+        }
         const temporaryDirectory = await mkdtemp(path.join(os.tmpdir(), "project200-capture-"));
         const plaintextPath = path.join(temporaryDirectory, "capture.media");
         try {
