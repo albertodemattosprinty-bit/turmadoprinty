@@ -20,6 +20,12 @@ The gallery remains behind the fullscreen viewer so closing playback returns to 
 
 Streaming playback targets 15–45 seconds of buffered media, starts with 1.5 seconds, and waits for 5 seconds after buffer exhaustion. The buffer has a 32 MiB target; local playback uses shorter thresholds. Playback readiness never overrides the user's pause choice. Confirmed uploads playing from a private local file defer deletion until that viewer closes. Camera controls have no status text above the capture button.
 
+## Delete a cloud video
+
+The video viewer has a white outline trash icon at 50% opacity in its upper right corner. A confirmation calls the authenticated `DELETE /api/200/life-captures/:id` route. The server checks capture ownership and removes the main R2 object and remote preview before deleting the database row; R2 failures retain the row and return an error so the operation can be retried.
+
+After success the app removes the capture, private thumbnail and pending local media, then returns to the grid. Deleted IDs are kept locally to prevent an older list response from restoring a deleted tile. Uploads must finish before cloud deletion is enabled. Cancellation and failed requests retain the tile and can resume playback.
+
 ## Build
 
 From the repository root, run:

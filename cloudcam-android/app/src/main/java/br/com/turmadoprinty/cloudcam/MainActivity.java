@@ -115,6 +115,9 @@ public class MainActivity extends AppCompatActivity {
     private boolean videoMode = false;
     private final Set<String> thumbnailJobs = ConcurrentHashMap.newKeySet();
     private final Set<String> thumbnailAttempted = ConcurrentHashMap.newKeySet();
+    private final Set<String> deletedCaptureIds = ConcurrentHashMap.newKeySet();
+    private final Set<String> deletingCaptureIds = ConcurrentHashMap.newKeySet();
+    private String viewedCaptureId = "";
     private final java.util.concurrent.ConcurrentMap<String, JSONObject> pendingCaptures = new ConcurrentHashMap<>();
     private final java.util.concurrent.ConcurrentMap<String, JSONObject> localCaptureItems = new ConcurrentHashMap<>();
     private final java.util.concurrent.ConcurrentMap<String, TextView> uploadProgressViews = new ConcurrentHashMap<>();
@@ -159,6 +162,7 @@ public class MainActivity extends AppCompatActivity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        deletedCaptureIds.addAll(getPreferences(MODE_PRIVATE).getStringSet("cloudcam_deleted_captures", java.util.Collections.emptySet()));
         loadLocalCaptureManifest();
         getWindow().setStatusBarColor(Color.BLACK);
         getWindow().setNavigationBarColor(Color.BLACK);
@@ -504,7 +508,7 @@ public class MainActivity extends AppCompatActivity {
             org.json.JSONArray saved = new org.json.JSONArray(new String(bytes, java.nio.charset.StandardCharsets.UTF_8));
             for (int i = 0; i < saved.length(); i++) {
                 JSONObject item = saved.optJSONObject(i);
-                if (item != null && !item.optString("id").isEmpty()) {
+                if (item != null && !item.optString("id").isEmpty() && !deletedCaptureIds.contains(item.optString("id"))) {
                     localCaptureItems.put(item.optString("id"), item);
                     if (item.optBoolean("uploading")) pendingCaptures.put(item.optString("id"), item);
                 }
@@ -513,7 +517,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void addOrReplaceCaptureInOpenGallery(JSONObject capture) {
-        if (activeGalleryAdapter == null) return;
+        if (activeGalleryAdapter == null || deletedCaptureIds.contains(capture.optString("id"))) return;
         org.json.JSONArray items = activeGalleryAdapter.items;
         for (int i = 0; i < items.length(); i++) {
             JSONObject existing = items.optJSONObject(i);
@@ -691,6 +695,7 @@ public class MainActivity extends AppCompatActivity {
 
     private void writeLocalThumbnail(Bitmap source, String captureId) {
         if (source == null) return;
+        if (deletedCaptureIds.contains(captureId)) { source.recycle(); return; }
         Bitmap scaled = source;
         try {
             int longest = Math.max(source.getWidth(), source.getHeight());
@@ -777,6 +782,7 @@ public class MainActivity extends AppCompatActivity {
     private org.json.JSONArray gallerySnapshot() {
         java.util.ArrayList<JSONObject> captures = new java.util.ArrayList<>();
         for (JSONObject item : localCaptureItems.values()) {
+            if (deletedCaptureIds.contains(item.optString("id"))) continue;
             String kind = item.optString("kind", "");
             if (!kind.equals("photo") && !kind.equals("video")) continue;
             String id = item.optString("id", "");
@@ -863,6 +869,7 @@ public class MainActivity extends AppCompatActivity {
                     JSONObject remote = captures.optJSONObject(i);
                     if (remote == null || remote.optString("id").isEmpty()) continue;
                     String id = remote.optString("id");
+                    if (deletedCaptureIds.contains(id)) continue;
                     String route = remote.optString("mediaUrl", remote.optString("remoteUrl", ""));
                     if (route.isEmpty()) continue;
                     JSONObject local = localCaptureItems.get(id);
@@ -931,7 +938,7 @@ public class MainActivity extends AppCompatActivity {
     private void queueThumbnailDownload(JSONObject item, GalleryAdapter adapter) {
         String id = item.optString("id", "");
         String previewUrl = item.optString("previewUrl", item.optString("previewRemoteUrl", ""));
-        if (id.isEmpty() || !thumbnailJobs.add(id)) return;
+        if (id.isEmpty() || deletedCaptureIds.contains(id) || !thumbnailJobs.add(id)) return;
         thumbnailIo.execute(() -> {
             try {
                 File local = thumbnailFile(id);
@@ -943,7 +950,7 @@ public class MainActivity extends AppCompatActivity {
                     BitmapFactory.Options options = new BitmapFactory.Options();
                     options.inPreferredConfig = Bitmap.Config.RGB_565;
                     Bitmap bitmap = BitmapFactory.decodeFile(local.getAbsolutePath(), options);
-                    if (bitmap != null) thumbnailCache.put(id, bitmap);
+                    if (bitmap != null && !deletedCaptureIds.contains(id)) thumbnailCache.put(id, bitmap);
                 }
             } catch (Exception ignored) {
             } finally {
@@ -993,6 +1000,7 @@ public class MainActivity extends AppCompatActivity {
         viewer.setBackgroundColor(Color.BLACK);
         dialog.setOnDismissListener(ignored -> {
             stopActivePlayer();
+            viewedCaptureId = "";
             if (viewerDialog == dialog) viewerDialog = null;
             resumeCameraAfterGallery();
         });
@@ -1009,6 +1017,8 @@ public class MainActivity extends AppCompatActivity {
     private void renderGalleryItem(FrameLayout viewer, AlertDialog dialog, org.json.JSONArray items, int position) {
         JSONObject item = items.optJSONObject(position);
         if (item == null) return;
+        if (deletedCaptureIds.contains(item.optString("id"))) { dialog.dismiss(); return; }
+        viewedCaptureId = item.optString("id");
         stopActivePlayer();
         viewer.removeAllViews();
         viewer.setBackgroundColor(Color.BLACK);
@@ -1050,6 +1060,12 @@ public class MainActivity extends AppCompatActivity {
             infoParams.setMargins(dp(8), dp(8), 0, 0);
             videoFrame.addView(info, infoParams);
             info.setOnClickListener(v -> showCaptureInfo(item, localMedia));
+            ImageButton trash = imageButton(R.drawable.ic_trash_white, "Excluir vídeo da nuvem");
+            trash.setAlpha(0.5f);
+            FrameLayout.LayoutParams trashParams = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP | Gravity.END);
+            trashParams.setMargins(0, dp(8), dp(8), 0);
+            videoFrame.addView(trash, trashParams);
+            trash.setOnClickListener(v -> confirmDeleteVideo(item, dialog, trash));
             videoColumn.addView(videoFrame, new LinearLayout.LayoutParams(-1, 0, 1));
 
             LinearLayout controls = new LinearLayout(this);
@@ -1145,7 +1161,7 @@ public class MainActivity extends AppCompatActivity {
             });
         }
         ImageButton close = imageButton(R.drawable.ic_close_white, "Fechar visualização");
-        FrameLayout.LayoutParams closeParams = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP | Gravity.END);
+        FrameLayout.LayoutParams closeParams = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP | (item.optString("kind").equals("video") ? Gravity.CENTER_HORIZONTAL : Gravity.END));
         closeParams.setMargins(0, dp(12), dp(12), 0);
         viewer.addView(close, closeParams);
         close.setOnClickListener(v -> dialog.dismiss());
@@ -1161,6 +1177,66 @@ public class MainActivity extends AppCompatActivity {
         activePlaybackPosition = null;
         activePlaybackDuration = null;
         activePlayPause = null;
+    }
+
+    private void confirmDeleteVideo(JSONObject displayedItem, AlertDialog viewer, ImageButton trash) {
+        String id = displayedItem.optString("id");
+        if (id.isEmpty() || deletingCaptureIds.contains(id)) return;
+        JSONObject current = localCaptureItems.get(id);
+        if (current == null) current = displayedItem;
+        if (pendingCaptures.containsKey(id) || current.optBoolean("uploading")
+            || current.optString("mediaUrl", current.optString("remoteUrl", "")).isEmpty()) {
+            Toast.makeText(this, "Aguarde o envio terminar para excluir da nuvem.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final ExoPlayer player = activePlayer;
+        final boolean resumeOnCancel = player != null && player.getPlayWhenReady();
+        if (player != null) player.pause();
+        Runnable resume = () -> { if (resumeOnCancel && activePlayer == player && viewer.isShowing()) player.play(); };
+        new AlertDialog.Builder(this)
+            .setTitle("Excluir vídeo?")
+            .setMessage("O vídeo será excluído permanentemente da sua nuvem.")
+            .setNegativeButton("Cancelar", (dialog, which) -> resume.run())
+            .setOnCancelListener(dialog -> resume.run())
+            .setPositiveButton("Excluir", (dialog, which) -> deleteVideoFromCloud(id, viewer, trash, resume))
+            .show();
+    }
+
+    private void deleteVideoFromCloud(String id, AlertDialog viewer, ImageButton trash, Runnable resumeOnFailure) {
+        if (!deletingCaptureIds.add(id)) return;
+        trash.setEnabled(false);
+        io.execute(() -> {
+            try {
+                JSONObject result = jsonRequest("/api/200/life-captures/" + Uri.encode(id), "DELETE", null, token);
+                if (!result.optBoolean("ok") || !result.optBoolean("deleted")) throw new Exception("O servidor não confirmou a exclusão.");
+                deletedCaptureIds.add(id);
+                getPreferences(MODE_PRIVATE).edit().putStringSet("cloudcam_deleted_captures", new java.util.HashSet<>(deletedCaptureIds)).apply();
+                JSONObject local = localCaptureItems.remove(id);
+                pendingCaptures.remove(id);
+                thumbnailCache.remove(id);
+                thumbnailAttempted.remove(id);
+                thumbnailFile(id).delete();
+                File localMedia = local == null ? findPendingMediaFile(id) : localMediaFile(local);
+                if (localMedia != null) deleteConfirmedLocalMedia(localMedia);
+                saveLocalCaptureManifest();
+                main.post(() -> {
+                    uploadProgressViews.remove(id);
+                    if (activeGalleryAdapter != null) {
+                        activeGalleryAdapter.items = gallerySnapshot();
+                        activeGalleryAdapter.notifyDataSetChanged();
+                    }
+                    if (viewedCaptureId.equals(id) && viewer.isShowing()) viewer.dismiss();
+                });
+            } catch (Exception error) {
+                main.post(() -> {
+                    trash.setEnabled(true);
+                    if (!destroying) Toast.makeText(this, "Não foi possível excluir o vídeo. Tente novamente.", Toast.LENGTH_LONG).show();
+                    resumeOnFailure.run();
+                });
+            } finally {
+                deletingCaptureIds.remove(id);
+            }
+        });
     }
 
     private void showCaptureInfo(JSONObject item, File localMedia) {

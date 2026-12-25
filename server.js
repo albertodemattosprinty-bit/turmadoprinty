@@ -5811,17 +5811,22 @@ async function handleProject200LifeCaptureDeleteRequest(request, response, captu
       sendJson(response, 404, { error: "Captura nao encontrada." });
       return;
     }
+    const privateMedia = isProject200PrivateLifeCaptureUrl(current.mediaUrl || current.remoteUrl);
+    const privatePreview = isProject200PrivateLifeCaptureUrl(current.previewUrl || current.previewRemoteUrl);
+    // Keep the row and object keys until R2 confirms removal, so a failed delete can be retried.
+    const objectDeletes = await Promise.all([
+      current.uploadKey ? deleteProject200LifeCaptureObject(current.uploadKey, privateMedia) : true,
+      current.previewKey ? deleteProject200LifeCaptureObject(current.previewKey, privatePreview) : true
+    ]);
+    if (objectDeletes.some((removed) => !removed)) {
+      sendJson(response, 502, { error: "Nao foi possivel excluir todos os arquivos da captura no R2. Tente novamente." });
+      return;
+    }
     const deleted = await deleteProject200LifeCapture(user.id, captureId);
     if (!deleted) {
       sendJson(response, 404, { error: "Captura nao encontrada." });
       return;
     }
-    const privateMedia = isProject200PrivateLifeCaptureUrl(current.mediaUrl || current.remoteUrl);
-    const privatePreview = isProject200PrivateLifeCaptureUrl(current.previewUrl || current.previewRemoteUrl);
-    await Promise.allSettled([
-      deleteProject200LifeCaptureObject(current.uploadKey, privateMedia),
-      deleteProject200LifeCaptureObject(current.previewKey, privatePreview)
-    ]);
     sendJson(response, 200, { ok: true, deleted: true, captureId: deleted.id });
   } catch (error) {
     sendJson(response, 400, { error: error instanceof Error ? error.message : "Nao foi possivel excluir a captura." });
