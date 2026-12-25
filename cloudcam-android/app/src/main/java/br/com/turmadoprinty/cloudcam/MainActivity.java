@@ -3,6 +3,7 @@ package br.com.turmadoprinty.cloudcam;
 import android.Manifest;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.graphics.Typeface;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -12,6 +13,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.util.Base64;
 import android.util.Range;
+import android.util.LruCache;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.TypedValue;
@@ -59,6 +61,7 @@ import androidx.media3.common.MediaItem;
 import androidx.media3.common.Player;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.exoplayer.DefaultLoadControl;
+import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.ui.AspectRatioFrameLayout;
@@ -104,11 +107,9 @@ public class MainActivity extends AppCompatActivity {
     private long recordingStartedAt;
     private final Runnable stopAtVideoLimit = () -> {
         if (recording && activeRecording != null) {
-            showStatus("Limite de 15 minutos atingido; finalizando o vídeo…");
             activeRecording.stop();
         }
     };
-    private TextView status;
     private TextView elapsedTime;
     private ImageButton recordButton;
     private boolean videoMode = false;
@@ -118,6 +119,8 @@ public class MainActivity extends AppCompatActivity {
     private final java.util.concurrent.ConcurrentMap<String, JSONObject> localCaptureItems = new ConcurrentHashMap<>();
     private final java.util.concurrent.ConcurrentMap<String, TextView> uploadProgressViews = new ConcurrentHashMap<>();
     private ExoPlayer activePlayer;
+    private String playingLocalPath = "";
+    private final Set<String> deferredMediaDeletes = ConcurrentHashMap.newKeySet();
     private SeekBar activeSeekBar;
     private TextView activePlaybackPosition;
     private TextView activePlaybackDuration;
@@ -135,6 +138,15 @@ public class MainActivity extends AppCompatActivity {
         }
     };
     private GalleryAdapter activeGalleryAdapter;
+    private AlertDialog galleryDialog;
+    private AlertDialog viewerDialog;
+    private boolean cameraSuspendedForGallery;
+    private boolean destroying;
+    private final java.util.concurrent.atomic.AtomicBoolean galleryRefreshInFlight = new java.util.concurrent.atomic.AtomicBoolean();
+    private final ExecutorService thumbnailIo = Executors.newFixedThreadPool(2);
+    private final LruCache<String, Bitmap> thumbnailCache = new LruCache<String, Bitmap>(12 * 1024 * 1024) {
+        @Override protected int sizeOf(String key, Bitmap bitmap) { return bitmap.getAllocationByteCount(); }
+    };
     private final Runnable timerTick = new Runnable() {
         @Override public void run() {
             if (!recording || elapsedTime == null) return;
@@ -195,7 +207,7 @@ public class MainActivity extends AppCompatActivity {
 
     private void showLogin(String message) {
         LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setGravity(Gravity.CENTER); root.setPadding(dp(28), dp(28), dp(28), dp(28)); root.setBackgroundColor(0xff10131b);
-        TextView brand = text("CloudCam", 36, Color.WHITE); brand.setTypeface(null, 1); root.addView(brand, new LinearLayout.LayoutParams(-1, dp(56)));
+        TextView brand = text("CloudCam", 36, Color.WHITE); brand.setTypeface(null, Typeface.BOLD); root.addView(brand, new LinearLayout.LayoutParams(-1, dp(56)));
         TextView subtitle = text("Suas fotos e vídeos, seguros na nuvem", 15, 0xffc2c8d5); root.addView(subtitle, new LinearLayout.LayoutParams(-1, dp(48)));
         EditText name = new EditText(this); name.setSingleLine(true); name.setHint("Seu nome"); name.setTextColor(Color.WHITE); name.setHintTextColor(0xff9aa3b3); name.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xff9099aa)); name.setVisibility(View.GONE); root.addView(name, new LinearLayout.LayoutParams(-1, dp(56)));
         EditText username = new EditText(this); username.setSingleLine(true); username.setHint("Usuário do site"); username.setTextColor(Color.WHITE); username.setHintTextColor(0xff9aa3b3); username.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xff9099aa)); root.addView(username, new LinearLayout.LayoutParams(-1, dp(56)));
@@ -233,9 +245,9 @@ public class MainActivity extends AppCompatActivity {
 
     private void showCamera() {
         FrameLayout root = new FrameLayout(this); root.setBackgroundColor(Color.BLACK);
-        previewView = new PreviewView(this); previewView.setScaleType(PreviewView.ScaleType.FILL_CENTER); root.addView(previewView, new FrameLayout.LayoutParams(-1, -1));
+        previewView = new PreviewView(this); previewView.setImplementationMode(PreviewView.ImplementationMode.COMPATIBLE); previewView.setScaleType(PreviewView.ScaleType.FILL_CENTER); root.addView(previewView, new FrameLayout.LayoutParams(-1, -1));
         FrameLayout top = new FrameLayout(this); top.setPadding(dp(10), dp(12), dp(10), dp(12));
-        elapsedTime = text("00:00", 20, Color.WHITE); elapsedTime.setTypeface(null, 1);
+        elapsedTime = text("00:00", 20, Color.WHITE); elapsedTime.setTypeface(null, Typeface.BOLD);
         elapsedTime.setGravity(Gravity.CENTER);
         top.addView(elapsedTime, new FrameLayout.LayoutParams(-1, dp(48), Gravity.CENTER));
         ImageButton cloud = imageButton(R.drawable.ic_cloud_white, "Abrir nuvem");
@@ -247,7 +259,6 @@ public class MainActivity extends AppCompatActivity {
         top.addView(flash, flashParams);
         FrameLayout.LayoutParams topParams = new FrameLayout.LayoutParams(-1, dp(72), Gravity.TOP); root.addView(top, topParams);
         LinearLayout bottom = new LinearLayout(this); bottom.setOrientation(LinearLayout.VERTICAL); bottom.setGravity(Gravity.CENTER); bottom.setPadding(dp(12), dp(10), dp(12), dp(20)); bottom.setBackgroundColor(Color.TRANSPARENT);
-        status = text("", 13, 0xffeeeeee); bottom.addView(status, new LinearLayout.LayoutParams(-1, dp(30)));
         FrameLayout controls = new FrameLayout(this);
         ImageButton mode = imageButton(videoMode ? R.drawable.ic_camera_white : R.drawable.ic_video_white, videoMode ? "Mudar para foto" : "Mudar para vídeo");
         controls.addView(mode, new FrameLayout.LayoutParams(dp(46), dp(46), Gravity.START | Gravity.CENTER_VERTICAL));
@@ -258,7 +269,7 @@ public class MainActivity extends AppCompatActivity {
         flipParams.rightMargin = dp(8);
         controls.addView(flip, flipParams);
         bottom.addView(controls, new LinearLayout.LayoutParams(-1, dp(88)));
-        FrameLayout.LayoutParams bottomParams = new FrameLayout.LayoutParams(-1, dp(150), Gravity.BOTTOM); root.addView(bottom, bottomParams);
+        FrameLayout.LayoutParams bottomParams = new FrameLayout.LayoutParams(-1, dp(118), Gravity.BOTTOM); root.addView(bottom, bottomParams);
         recordButton.setOnClickListener(v -> { if (videoMode) toggleVideo(); else if (!recording) takePhoto(); });
         mode.setOnClickListener(v -> {
             if (recording) return;
@@ -274,13 +285,14 @@ public class MainActivity extends AppCompatActivity {
         flip.setOnClickListener(v -> { if (!recording) { frontCamera = !frontCamera; bindCamera(); } });
         flash.setOnClickListener(v -> { if (camera != null && camera.getCameraInfo().hasFlashUnit()) { Integer torchState = camera.getCameraInfo().getTorchState().getValue(); camera.getCameraControl().enableTorch(!Integer.valueOf(1).equals(torchState)); } });
         cloud.setOnClickListener(v -> openCloudGallery());
-        setContentView(root); bindCamera(); retryPendingUploads();
+        setContentView(root); bindCamera(); retryPendingUploads(); refreshCloudGallery();
     }
 
     private void bindCamera() {
         ListenableFuture<ProcessCameraProvider> future = ProcessCameraProvider.getInstance(this);
         future.addListener(() -> {
             try {
+                if (isFinishing() || isDestroyed() || cameraSuspendedForGallery) return;
                 provider = future.get(); provider.unbindAll();
                 Preview preview = new Preview.Builder().build(); preview.setSurfaceProvider(previewView.getSurfaceProvider());
                 imageCapture = new ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).setJpegQuality((byte) 90).build();
@@ -312,7 +324,7 @@ public class MainActivity extends AppCompatActivity {
                 }
                 videoCapture = null;
                 throw bindingFailure != null ? bindingFailure : new IllegalStateException("Esta câmera não suporta os perfis de gravação.");
-            } catch (Exception e) { showStatus("Não consegui abrir esta câmera."); }
+            } catch (Exception e) { Toast.makeText(this, "Não consegui abrir esta câmera.", Toast.LENGTH_SHORT).show(); }
         }, ContextCompat.getMainExecutor(this));
     }
 
@@ -321,7 +333,7 @@ public class MainActivity extends AppCompatActivity {
         File file = newPendingCaptureFile(".jpg");
         imageCapture.takePicture(new ImageCapture.OutputFileOptions.Builder(file).build(), ContextCompat.getMainExecutor(this), new ImageCapture.OnImageSavedCallback() {
             @Override public void onImageSaved(ImageCapture.OutputFileResults result) { upload(file, "image/jpeg"); }
-            @Override public void onError(ImageCaptureException error) { showStatus("Falha ao capturar a foto."); }
+            @Override public void onError(ImageCaptureException error) { Toast.makeText(MainActivity.this, "Falha ao capturar a foto.", Toast.LENGTH_SHORT).show(); }
         });
     }
 
@@ -343,7 +355,6 @@ public class MainActivity extends AppCompatActivity {
                 elapsedTime.setText("00:00");
                 main.post(timerTick);
                 main.postDelayed(stopAtVideoLimit, MAX_VIDEO_DURATION_MS - 1000);
-                showStatus("Gravando");
             }
             else if (event instanceof VideoRecordEvent.Finalize) {
                 main.removeCallbacks(stopAtVideoLimit);
@@ -352,9 +363,8 @@ public class MainActivity extends AppCompatActivity {
                 elapsedTime.setText("00:00");
                 recordButton.setImageResource(videoMode ? R.drawable.ic_video_white : R.drawable.ic_camera_white);
                 recordButton.setContentDescription(videoMode ? "Gravar vídeo" : "Capturar foto");
-                showStatus("CloudCam pronta");
                 VideoRecordEvent.Finalize finalized = (VideoRecordEvent.Finalize) event;
-                if (finalized.hasError()) { file.delete(); showStatus("Não foi possível concluir o vídeo."); }
+                if (finalized.hasError()) { file.delete(); Toast.makeText(this, "Não foi possível concluir o vídeo.", Toast.LENGTH_SHORT).show(); }
                 else upload(file, "video/mp4", Math.max(0, System.currentTimeMillis() - recordingStartedAt));
             }
         });
@@ -416,7 +426,7 @@ public class MainActivity extends AppCompatActivity {
                 completed.put("localPath", "");
                 localCaptureItems.put(captureId, completed);
                 saveLocalCaptureManifest();
-                file.delete();
+                deleteConfirmedLocalMedia(file);
                 pendingCaptures.remove(captureId);
                 final JSONObject finalCapture = completed;
                 main.post(() -> addOrReplaceCaptureInOpenGallery(finalCapture));
@@ -434,6 +444,23 @@ public class MainActivity extends AppCompatActivity {
     private String stableCaptureId(File file) {
         byte[] name = (getPackageName() + ":" + file.getName()).getBytes(java.nio.charset.StandardCharsets.UTF_8);
         return java.util.UUID.nameUUIDFromBytes(name).toString();
+    }
+
+    private synchronized void deleteConfirmedLocalMedia(File file) {
+        if (file.getAbsolutePath().equals(playingLocalPath)) deferredMediaDeletes.add(file.getAbsolutePath());
+        else file.delete();
+    }
+
+    private synchronized File pinAvailablePlaybackFile(JSONObject item) {
+        File file = localMediaFile(item);
+        playingLocalPath = file == null ? "" : file.getAbsolutePath();
+        return file;
+    }
+
+    private synchronized void releasePlaybackFile() {
+        playingLocalPath = "";
+        for (String path : deferredMediaDeletes) new File(path).delete();
+        deferredMediaDeletes.clear();
     }
 
     private void updateUploadProgress(String captureId, int percent) {
@@ -613,8 +640,18 @@ public class MainActivity extends AppCompatActivity {
             MediaMetadataRetriever retriever = new MediaMetadataRetriever();
             try {
                 retriever.setDataSource(mediaFile.getAbsolutePath());
-                bitmap = retriever.getFrameAtTime(500_000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
-                if (bitmap == null) bitmap = retriever.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+                String duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
+                long durationUs = duration == null ? 0 : Math.max(0, Long.parseLong(duration)) * 1000;
+                for (long candidateUs : new long[]{500_000, 1_000_000, 2_000_000, 0}) {
+                    long timeUs = Math.min(candidateUs, Math.max(0, durationUs - 1000));
+                    Bitmap candidate = android.os.Build.VERSION.SDK_INT >= 27
+                        ? retriever.getScaledFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST, 360, 360)
+                        : retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST);
+                    if (candidate == null) continue;
+                    if (bitmap != null) bitmap.recycle();
+                    bitmap = candidate;
+                    if (!isNearlyBlackThumbnail(bitmap)) break;
+                }
             } catch (Exception ignored) {
             } finally {
                 try { retriever.release(); } catch (Exception ignored) {}
@@ -630,6 +667,19 @@ public class MainActivity extends AppCompatActivity {
         }
         if (bitmap == null) return;
         writeLocalThumbnail(bitmap, captureId);
+    }
+
+    private boolean isNearlyBlackThumbnail(Bitmap bitmap) {
+        long luminance = 0;
+        int samples = 0;
+        for (int y = 0; y < bitmap.getHeight(); y += Math.max(1, bitmap.getHeight() / 12)) {
+            for (int x = 0; x < bitmap.getWidth(); x += Math.max(1, bitmap.getWidth() / 12)) {
+                int pixel = bitmap.getPixel(x, y);
+                luminance += (Color.red(pixel) * 3 + Color.green(pixel) * 6 + Color.blue(pixel)) / 10;
+                samples++;
+            }
+        }
+        return samples == 0 || luminance / samples < 8;
     }
 
     private int sampleSize(int width, int height, int target) {
@@ -651,6 +701,7 @@ public class MainActivity extends AppCompatActivity {
             try (FileOutputStream output = new FileOutputStream(thumbnailFile(captureId))) {
                 scaled.compress(Bitmap.CompressFormat.WEBP, 72, output);
             }
+            thumbnailCache.remove(captureId);
         } catch (Exception ignored) {
         } finally {
             if (scaled != source) scaled.recycle();
@@ -700,7 +751,7 @@ public class MainActivity extends AppCompatActivity {
                         localCaptureItems.put(id, saved);
                         saveLocalCaptureManifest();
                         pendingCaptures.remove(id);
-                        file.delete();
+                        deleteConfirmedLocalMedia(file);
                     } catch (Exception ignored) {}
                 } else {
                     upload(file, file.getName().endsWith(".mp4") ? "video/mp4" : "image/jpeg");
@@ -723,104 +774,129 @@ public class MainActivity extends AppCompatActivity {
         return result;
     }
 
+    private org.json.JSONArray gallerySnapshot() {
+        java.util.ArrayList<JSONObject> captures = new java.util.ArrayList<>();
+        for (JSONObject item : localCaptureItems.values()) {
+            String kind = item.optString("kind", "");
+            if (!kind.equals("photo") && !kind.equals("video")) continue;
+            String id = item.optString("id", "");
+            if (thumbnailFile(id).isFile() || !item.optString("localPath").isEmpty()
+                || !item.optString("previewUrl", item.optString("previewRemoteUrl", "")).isEmpty()) captures.add(item);
+        }
+        captures.sort((left, right) -> {
+            int byDate = right.optString("createdAt").compareTo(left.optString("createdAt"));
+            return byDate != 0 ? byDate : left.optString("id").compareTo(right.optString("id"));
+        });
+        org.json.JSONArray items = new org.json.JSONArray();
+        for (JSONObject item : captures) items.put(item);
+        return items;
+    }
+
     private void openCloudGallery() {
+        if (destroying || isFinishing() || isDestroyed()) return;
+        if (galleryDialog != null && galleryDialog.isShowing()) return;
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setBackgroundColor(0xff090b10);
+        LinearLayout heading = new LinearLayout(this);
+        heading.setGravity(Gravity.CENTER_VERTICAL);
+        heading.setPadding(dp(18), dp(10), dp(12), dp(10));
+        TextView title = text("Nuvem", 22, Color.WHITE);
+        title.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        heading.addView(title, new LinearLayout.LayoutParams(0, dp(52), 1));
+        ImageButton close = imageButton(R.drawable.ic_close_white, "Fechar nuvem");
+        heading.addView(close, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        page.addView(heading, new LinearLayout.LayoutParams(-1, dp(64)));
+        GridView grid = new GridView(this);
+        grid.setNumColumns(3);
+        grid.setHorizontalSpacing(dp(6));
+        grid.setVerticalSpacing(dp(6));
+        grid.setPadding(dp(8), dp(8), dp(8), dp(20));
+        grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
+        GalleryAdapter adapter = new GalleryAdapter(gallerySnapshot());
+        activeGalleryAdapter = adapter;
+        grid.setAdapter(adapter);
+        page.addView(grid, new LinearLayout.LayoutParams(-1, 0, 1));
+        AlertDialog dialog = new AlertDialog.Builder(this).setView(page).create();
+        galleryDialog = dialog;
+        close.setOnClickListener(v -> dialog.dismiss());
+        dialog.setOnDismissListener(ignored -> {
+            if (galleryDialog == dialog) galleryDialog = null;
+            if (activeGalleryAdapter == adapter) activeGalleryAdapter = null;
+            uploadProgressViews.clear();
+            resumeCameraAfterGallery();
+        });
+        grid.setOnItemClickListener((parent, view, position, id) -> {
+            // Keep the grid behind the viewer; dismissing it first flashes the camera.
+            if (viewerDialog == null || !viewerDialog.isShowing()) openGalleryViewer(adapter.items, position);
+        });
+        dialog.setCanceledOnTouchOutside(false);
+        dialog.show();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setLayout(-1, -1);
+            dialog.getWindow().setBackgroundDrawableResource(android.R.color.black);
+            dialog.getWindow().setWindowAnimations(0);
+            dialog.getWindow().getDecorView().requestLayout();
+        }
+        if (!recording) {
+            cameraSuspendedForGallery = true;
+            if (provider != null) provider.unbindAll();
+        }
+        refreshCloudGallery();
+    }
+
+    private void resumeCameraAfterGallery() {
+        if (destroying || isFinishing() || isDestroyed()) return;
+        if (galleryDialog != null || viewerDialog != null || !cameraSuspendedForGallery) return;
+        cameraSuspendedForGallery = false;
+        bindCamera();
+    }
+
+    private void refreshCloudGallery() {
+        if (isFinishing() || isDestroyed() || !galleryRefreshInFlight.compareAndSet(false, true)) return;
         io.execute(() -> {
             try {
-                JSONObject result = jsonRequest("/api/200/life-captures?limit=60", "GET", null, token);
-                final org.json.JSONArray items = result.optJSONArray("captures") == null ? new org.json.JSONArray() : result.optJSONArray("captures");
-                java.util.HashSet<String> remoteIds = new java.util.HashSet<>();
-                for (int i = 0; i < items.length(); i++) {
-                    JSONObject remoteItem = items.optJSONObject(i);
-                    if (remoteItem != null) remoteIds.add(remoteItem.optString("id"));
-                }
-                for (String id : remoteIds) {
+                JSONObject result = jsonRequest("/api/200/life-captures?limit=500", "GET", null, token);
+                org.json.JSONArray captures = result.optJSONArray("captures");
+                if (captures == null) return;
+                for (int i = 0; i < captures.length(); i++) {
+                    JSONObject remote = captures.optJSONObject(i);
+                    if (remote == null || remote.optString("id").isEmpty()) continue;
+                    String id = remote.optString("id");
+                    String route = remote.optString("mediaUrl", remote.optString("remoteUrl", ""));
+                    if (route.isEmpty()) continue;
                     JSONObject local = localCaptureItems.get(id);
-                    JSONObject remote = null;
-                    for (int i = 0; i < items.length(); i++) if (id.equals(items.optJSONObject(i).optString("id"))) { remote = items.optJSONObject(i); break; }
-                    if (local != null && remote != null) {
-                        if (!remote.optString("previewUrl").isEmpty()) local.put("previewUrl", remote.optString("previewUrl"));
-                        if (!remote.optString("mediaUrl").isEmpty()) local.put("mediaUrl", remote.optString("mediaUrl"));
-                        local.put("uploading", false);
-                        local.put("uploadPercent", 100);
-                        local.put("localPath", "");
-                        localCaptureItems.put(id, local);
-                        pendingCaptures.remove(id);
-                        File localMedia = findPendingMediaFile(id);
-                        if (localMedia != null) localMedia.delete();
+                    if (local != null && remote.optString("previewUrl").isEmpty()) {
+                        remote.put("previewUrl", local.optString("previewUrl", local.optString("previewRemoteUrl", "")));
                     }
+                    remote.put("uploading", false);
+                    remote.put("uploadPercent", 100);
+                    remote.put("localPath", "");
+                    localCaptureItems.put(id, remote);
+                    pendingCaptures.remove(id);
+                    File localFile = local == null ? null : localMediaFile(local);
+                    if (localFile != null) deleteConfirmedLocalMedia(localFile);
                 }
                 saveLocalCaptureManifest();
-                java.util.LinkedHashMap<String, JSONObject> combined = new java.util.LinkedHashMap<>();
-                for (int i = 0; i < items.length(); i++) {
-                    JSONObject remote = items.optJSONObject(i);
-                    if (remote != null && !remote.optString("id").isEmpty()) combined.put(remote.optString("id"), remote);
-                }
-                for (JSONObject local : localCaptureItems.values()) {
-                    String id = local.optString("id");
-                    JSONObject remote = combined.get(id);
-                    if (remote == null) combined.put(id, local);
-                    else {
-                        if (!remote.optBoolean("localThumbnail") && local.optBoolean("localThumbnail")) remote.put("localThumbnail", true);
-                        if (local.optBoolean("uploading")) remote.put("uploading", true);
-                        if (remote.optString("previewUrl").isEmpty() && !local.optString("previewUrl").isEmpty()) remote.put("previewUrl", local.optString("previewUrl"));
-                    }
-                }
-                org.json.JSONArray mergedItems = new org.json.JSONArray();
-                for (JSONObject item : combined.values()) {
-                    File localThumb = thumbnailFile(item.optString("id", ""));
-                    File localMedia = localMediaFile(item);
-                    boolean hasPreview = !item.optString("previewUrl", item.optString("previewRemoteUrl", "")).isEmpty();
-                    if (localThumb.isFile() || localMedia != null || hasPreview) mergedItems.put(item);
-                }
-                if (mergedItems.length() == 0) { main.post(() -> Toast.makeText(this, "Sua nuvem ainda está vazia.", Toast.LENGTH_SHORT).show()); return; }
                 main.post(() -> {
-                    LinearLayout page = new LinearLayout(this);
-                    page.setOrientation(LinearLayout.VERTICAL);
-                    page.setBackgroundColor(0xff090b10);
-                    LinearLayout heading = new LinearLayout(this);
-                    heading.setGravity(Gravity.CENTER_VERTICAL);
-                    heading.setPadding(dp(18), dp(10), dp(12), dp(10));
-                    TextView title = text("Nuvem", 22, Color.WHITE);
-                    title.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-                    heading.addView(title, new LinearLayout.LayoutParams(0, dp(52), 1));
-                    ImageButton close = imageButton(R.drawable.ic_close_white, "Fechar nuvem");
-                    heading.addView(close, new LinearLayout.LayoutParams(dp(48), dp(48)));
-                    page.addView(heading, new LinearLayout.LayoutParams(-1, dp(64)));
-                    GridView grid = new GridView(this);
-                    grid.setNumColumns(3);
-                    grid.setHorizontalSpacing(dp(6));
-                    grid.setVerticalSpacing(dp(6));
-                    grid.setPadding(dp(8), dp(8), dp(8), dp(20));
-                    grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
-                    GalleryAdapter adapter = new GalleryAdapter(mergedItems);
-                    activeGalleryAdapter = adapter;
-                    grid.setAdapter(adapter);
-                    page.addView(grid, new LinearLayout.LayoutParams(-1, 0, 1));
-                    AlertDialog dialog = new AlertDialog.Builder(this).setView(page).create();
-                    close.setOnClickListener(v -> dialog.dismiss());
-                    dialog.setOnDismissListener(ignored -> {
-                        if (activeGalleryAdapter == adapter) activeGalleryAdapter = null;
+                    if (activeGalleryAdapter != null) {
                         uploadProgressViews.clear();
-                    });
-                    grid.setOnItemClickListener((parent, view, position, id) -> {
-                        try { dialog.dismiss(); openGalleryViewer(mergedItems, position); }
-                        catch (Exception ignored) { Toast.makeText(this, "Não consegui abrir essa captura.", Toast.LENGTH_SHORT).show(); }
-                    });
-                    dialog.setCanceledOnTouchOutside(false);
-                    dialog.show();
-                    if (dialog.getWindow() != null) {
-                        dialog.getWindow().setLayout(-1, -1);
-                        dialog.getWindow().setBackgroundDrawableResource(android.R.color.black);
+                        activeGalleryAdapter.items = gallerySnapshot();
+                        activeGalleryAdapter.notifyDataSetChanged();
                     }
                 });
-            } catch (Exception error) { main.post(() -> { showStatus("Não consegui carregar a nuvem."); Toast.makeText(this, error.getMessage(), Toast.LENGTH_LONG).show(); }); }
+            } catch (Exception ignored) {
+                // Cached captures stay visible and playable when the API is slow or offline.
+            } finally {
+                galleryRefreshInFlight.set(false);
+            }
         });
     }
 
     private class GalleryAdapter extends BaseAdapter {
         private org.json.JSONArray items;
         GalleryAdapter(org.json.JSONArray items) { this.items = items; }
-        @Override public int getCount() { return Math.min(items.length(), 60); }
+        @Override public int getCount() { return items.length(); }
         @Override public Object getItem(int position) { return items.optJSONObject(position); }
         @Override public long getItemId(int position) { return position; }
         @Override public View getView(int position, View recycled, ViewGroup parent) {
@@ -834,18 +910,14 @@ public class MainActivity extends AppCompatActivity {
             ImageView image = new ImageView(MainActivity.this);
             image.setScaleType(ImageView.ScaleType.CENTER_CROP);
             image.setBackgroundColor(0xff202530);
-            File local = thumbnailFile(captureId);
-            if (local.isFile()) {
-                Bitmap bitmap = BitmapFactory.decodeFile(local.getAbsolutePath());
-                if (bitmap != null) image.setImageBitmap(bitmap);
-            } else {
-                queueThumbnailDownload(item, this);
-            }
+            Bitmap cachedBitmap = thumbnailCache.get(captureId);
+            if (cachedBitmap != null) image.setImageBitmap(cachedBitmap);
+            else queueThumbnailDownload(item, this);
             tile.addView(image, new FrameLayout.LayoutParams(-1, -1));
             if (video && (pendingCaptures.containsKey(captureId) || item.optBoolean("uploading"))) {
                 int percent = item.optInt("uploadPercent", 0);
                 TextView progress = text(percent + "%", 13, Color.WHITE);
-                progress.setTypeface(null, 1);
+                progress.setTypeface(null, Typeface.BOLD);
                 progress.setShadowLayer(dp(4), 0, dp(1), Color.BLACK);
                 FrameLayout.LayoutParams progressParams = new FrameLayout.LayoutParams(dp(56), dp(30), Gravity.TOP | Gravity.END);
                 progressParams.setMargins(0, dp(4), dp(4), 0);
@@ -859,16 +931,26 @@ public class MainActivity extends AppCompatActivity {
     private void queueThumbnailDownload(JSONObject item, GalleryAdapter adapter) {
         String id = item.optString("id", "");
         String previewUrl = item.optString("previewUrl", item.optString("previewRemoteUrl", ""));
-        if (id.isEmpty() || previewUrl.isEmpty() || thumbnailAttempted.contains(id) || !thumbnailJobs.add(id)) return;
-        thumbnailAttempted.add(id);
-        io.execute(() -> {
+        if (id.isEmpty() || !thumbnailJobs.add(id)) return;
+        thumbnailIo.execute(() -> {
             try {
-                byte[] bytes = downloadPrivateBytes(previewUrl, 2 * 1024 * 1024);
-                if (bytes.length > 0) cacheRemoteThumbnail(bytes, id);
+                File local = thumbnailFile(id);
+                if (!local.isFile() && !previewUrl.isEmpty() && thumbnailAttempted.add(id)) {
+                    byte[] bytes = downloadPrivateBytes(previewUrl, 2 * 1024 * 1024);
+                    if (bytes.length > 0) cacheRemoteThumbnail(bytes, id);
+                }
+                if (local.isFile()) {
+                    BitmapFactory.Options options = new BitmapFactory.Options();
+                    options.inPreferredConfig = Bitmap.Config.RGB_565;
+                    Bitmap bitmap = BitmapFactory.decodeFile(local.getAbsolutePath(), options);
+                    if (bitmap != null) thumbnailCache.put(id, bitmap);
+                }
             } catch (Exception ignored) {
             } finally {
                 thumbnailJobs.remove(id);
-                if (thumbnailFile(id).isFile()) main.post(adapter::notifyDataSetChanged);
+                if (thumbnailCache.get(id) != null) main.post(() -> {
+                    if (activeGalleryAdapter == adapter) adapter.notifyDataSetChanged();
+                });
             }
         });
     }
@@ -906,17 +988,24 @@ public class MainActivity extends AppCompatActivity {
         holder[0] = new SwipeFrameLayout(previous, next);
         dialogHolder[0] = new AlertDialog.Builder(this).setView(holder[0]).create();
         AlertDialog dialog = dialogHolder[0];
+        viewerDialog = dialog;
         SwipeFrameLayout viewer = holder[0];
         viewer.setBackgroundColor(Color.BLACK);
-        dialog.setOnDismissListener(ignored -> stopActivePlayer());
+        dialog.setOnDismissListener(ignored -> {
+            stopActivePlayer();
+            if (viewerDialog == dialog) viewerDialog = null;
+            resumeCameraAfterGallery();
+        });
         dialog.show();
         if (dialog.getWindow() != null) {
             dialog.getWindow().setLayout(-1, -1);
             dialog.getWindow().setBackgroundDrawableResource(android.R.color.black);
+            dialog.getWindow().setWindowAnimations(0);
         }
         renderGalleryItem(viewer, dialog, items, initialIndex);
     }
 
+    @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
     private void renderGalleryItem(FrameLayout viewer, AlertDialog dialog, org.json.JSONArray items, int position) {
         JSONObject item = items.optJSONObject(position);
         if (item == null) return;
@@ -924,7 +1013,7 @@ public class MainActivity extends AppCompatActivity {
         viewer.removeAllViews();
         viewer.setBackgroundColor(Color.BLACK);
         String route = item.optString("mediaUrl", item.optString("remoteUrl", ""));
-        File localMedia = localMediaFile(item);
+        File localMedia = pinAvailablePlaybackFile(item);
         if (route.isEmpty() && localMedia == null) { Toast.makeText(this, "Essa captura não tem um endereço de mídia disponível.", Toast.LENGTH_SHORT).show(); dialog.dismiss(); return; }
         if (item.optString("kind", "photo").equals("video")) {
             LinearLayout videoColumn = new LinearLayout(this);
@@ -932,11 +1021,30 @@ public class MainActivity extends AppCompatActivity {
             videoColumn.setBackgroundColor(Color.BLACK);
             FrameLayout videoFrame = new FrameLayout(this);
             videoFrame.setBackgroundColor(Color.BLACK);
-            PlayerView playerView = new PlayerView(this);
+            PlayerView playerView = (PlayerView) getLayoutInflater().inflate(R.layout.cloudcam_video_player, videoFrame, false);
             playerView.setUseController(false);
             playerView.setResizeMode(AspectRatioFrameLayout.RESIZE_MODE_FIT);
             playerView.setShutterBackgroundColor(Color.BLACK);
             videoFrame.addView(playerView, new FrameLayout.LayoutParams(-1, -1));
+            ImageView poster = new ImageView(this);
+            poster.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            poster.setBackgroundColor(Color.BLACK);
+            String captureId = item.optString("id");
+            Bitmap initialPoster = thumbnailCache.get(captureId);
+            if (initialPoster != null) poster.setImageBitmap(initialPoster);
+            videoFrame.addView(poster, new FrameLayout.LayoutParams(-1, -1));
+            final boolean[] firstFrameRendered = {false};
+            if (initialPoster == null) thumbnailIo.execute(() -> {
+                File posterFile = thumbnailFile(captureId);
+                if (!posterFile.isFile() && localMedia != null) createLocalThumbnail(localMedia, "video/mp4", captureId);
+                Bitmap bitmap = BitmapFactory.decodeFile(posterFile.getAbsolutePath());
+                if (bitmap != null) {
+                    thumbnailCache.put(captureId, bitmap);
+                    main.post(() -> {
+                        if (!firstFrameRendered[0] && poster.getParent() == videoFrame) poster.setImageBitmap(bitmap);
+                    });
+                }
+            });
             ImageButton info = imageButton(R.drawable.ic_info_white, "Informações do vídeo");
             FrameLayout.LayoutParams infoParams = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP | Gravity.START);
             infoParams.setMargins(dp(8), dp(8), 0, 0);
@@ -972,25 +1080,37 @@ public class MainActivity extends AppCompatActivity {
                 .setReadTimeoutMs(30000)
                 .setAllowCrossProtocolRedirects(true);
             DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
-                .setBufferDurationsMs(750, 20000, 200, 750)
+                .setBufferDurationsMsForStreaming(15000, 45000, 1500, 5000)
+                .setBufferDurationsMsForLocalPlayback(1000, 5000, 100, 500)
+                .setTargetBufferBytes(32 * 1024 * 1024)
+                .setPrioritizeTimeOverSizeThresholds(false)
                 .build();
-            activePlayer = new ExoPlayer.Builder(this)
+            final ExoPlayer player = new ExoPlayer.Builder(this, new DefaultRenderersFactory(this).setEnableDecoderFallback(true))
                 .setLoadControl(loadControl)
                 .setMediaSourceFactory(new DefaultMediaSourceFactory(new androidx.media3.datasource.DefaultDataSource.Factory(this, httpFactory)))
                 .build();
-            playerView.setPlayer(activePlayer);
-            activePlayer.addListener(new Player.Listener() {
+            activePlayer = player;
+            playerView.setPlayer(player);
+            player.addListener(new Player.Listener() {
+                @Override public void onRenderedFirstFrame() {
+                    if (activePlayer != player) return;
+                    firstFrameRendered[0] = true;
+                    videoFrame.removeView(poster);
+                }
                 @Override public void onPlaybackStateChanged(int playbackState) {
-                    if (playbackState == Player.STATE_READY && activePlayer != null) activePlayer.play();
-                    if (playbackState == Player.STATE_ENDED && activePlayPause != null) activePlayPause.setText("▶");
+                    if (activePlayer == player && playbackState == Player.STATE_ENDED && activePlayPause != null) activePlayPause.setText("▶");
                 }
                 @Override public void onPlayerError(androidx.media3.common.PlaybackException error) {
-                    Toast.makeText(MainActivity.this, "Não consegui decodificar a imagem deste vídeo.", Toast.LENGTH_LONG).show();
+                    if (activePlayer == player) Toast.makeText(MainActivity.this, "Não consegui reproduzir este vídeo. Tente novamente.", Toast.LENGTH_LONG).show();
                 }
             });
             activePlayPause.setOnClickListener(v -> {
                 if (activePlayer == null) return;
-                if (activePlayer.isPlaying()) activePlayer.pause(); else activePlayer.play();
+                if (activePlayer.getPlayWhenReady()) activePlayer.pause();
+                else {
+                    if (activePlayer.getPlaybackState() == Player.STATE_ENDED) activePlayer.seekTo(0);
+                    activePlayer.play();
+                }
                 activePlayPause.setText(activePlayer.isPlaying() ? "Ⅱ" : "▶");
             });
             activeSeekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -1036,6 +1156,7 @@ public class MainActivity extends AppCompatActivity {
         ExoPlayer player = activePlayer;
         activePlayer = null;
         if (player != null) player.release();
+        releasePlaybackFile();
         activeSeekBar = null;
         activePlaybackPosition = null;
         activePlaybackDuration = null;
@@ -1096,6 +1217,21 @@ public class MainActivity extends AppCompatActivity {
         Uri parsed = Uri.parse(route.startsWith("http") ? route : API + route);
         return parsed.buildUpon().appendQueryParameter("token", token).build();
     }
-    private void showStatus(String value) { if (status != null) status.setText(value); }
-    @Override protected void onDestroy() { main.removeCallbacks(stopAtVideoLimit); main.removeCallbacks(timerTick); if (activeRecording != null) activeRecording.stop(); stopActivePlayer(); io.shutdown(); super.onDestroy(); }
+    @Override protected void onStop() {
+        if (activePlayer != null) activePlayer.pause();
+        super.onStop();
+    }
+    @Override protected void onDestroy() {
+        destroying = true;
+        main.removeCallbacks(stopAtVideoLimit);
+        main.removeCallbacks(timerTick);
+        if (activeRecording != null) activeRecording.stop();
+        if (viewerDialog != null) viewerDialog.dismiss();
+        if (galleryDialog != null) galleryDialog.dismiss();
+        stopActivePlayer();
+        activeGalleryAdapter = null;
+        io.shutdown();
+        thumbnailIo.shutdown();
+        super.onDestroy();
+    }
 }

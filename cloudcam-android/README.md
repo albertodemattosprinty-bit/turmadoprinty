@@ -12,6 +12,14 @@ This limits the size of both the private local recording and the uploaded file w
 
 Pending media remains in private app storage until the upload is confirmed. The transparent camera controls show the destination mode icon on the left (video while in photo mode, photo while in video mode).
 
+## Gallery and playback
+
+The cloud button opens the existing private capture index immediately; list synchronization happens in the background and stores remote metadata in the same index for subsequent offline opens. Thumbnail bitmaps use a bounded memory cache, and disk decoding/network preview requests run on two background thumbnail workers. Gallery loading never downloads the main video.
+
+The gallery remains behind the fullscreen viewer so closing playback returns to the grid. Idle camera preview/encoding use cases are unbound while browsing and restored after the gallery closes. Both camera preview and the Media3 player use texture surfaces for modal compositing. A local thumbnail remains over the player until its first rendered video frame.
+
+Streaming playback targets 15–45 seconds of buffered media, starts with 1.5 seconds, and waits for 5 seconds after buffer exhaustion. The buffer has a 32 MiB target; local playback uses shorter thresholds. Playback readiness never overrides the user's pause choice. Confirmed uploads playing from a private local file defer deletion until that viewer closes. Camera controls have no status text above the capture button.
+
 ## Build
 
 From the repository root, run:
